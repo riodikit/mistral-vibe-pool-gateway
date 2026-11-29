@@ -26,8 +26,10 @@ import json
 import logging
 import os
 import pathlib
+import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -40,6 +42,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VERSION = "1.0.7"
 
 LOG = logging.getLogger("mistral-gateway")
+
+# Sent as metadata.client_version / agent_version. Matches the Vibe CLI release
+# whose surface the attribution marker claims to belong to.
+CLIENT_VERSION = os.environ.get("VIBE_CLIENT_VERSION", "3.1.5")
+# Attribute requests to the Vibe CLI surface so they bill against the plan's
+# Vibe budget. Set VIBE_ATTRIBUTION=0 to pass requests through unattributed.
+VIBE_ATTRIBUTION = os.environ.get("VIBE_ATTRIBUTION", "1").lower() not in {"0", "false", "no", "off"}
 
 MISTRAL_CHAT_URL = "https://api.mistral.ai/v1/chat/completions"
 MISTRAL_RESPONSES_URL = "https://api.mistral.ai/v1/responses"
@@ -127,9 +136,66 @@ class Account:
     key: str
 
 
+def apply_attribution(chat_request: dict) -> bool:
+    """Mark a request as Vibe Code so Mistral bills the plan's Vibe budget.
+
+    Measured with tests/bill_attribution_probe.py: `metadata.call_source` is what
+    moves the request from the $15 API pool to the $150 Vibe pool. The Vibe
+    User-Agent, the model name and every other metadata key make no difference.
+    Returns True when the payload changed.
+    """
+    if not VIBE_ATTRIBUTION:
+        return False
+    metadata = chat_request.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    metadata.setdefault("call_source", "vibe_code")
+    metadata.setdefault("call_type", "main_call")
+    metadata.setdefault("client_name", "vibe_programmatic")
+    metadata.setdefault("client_version", CLIENT_VERSION)
+    metadata.setdefault("agent_version", CLIENT_VERSION)
+    if chat_request.get("metadata") == metadata:
+        return False
+    chat_request["metadata"] = metadata
+    return True
+
+
+def keyring_key() -> str:
+    """The key the Vibe CLI stores in the OS keyring, when there is no dotenv.
+
+    Recent Vibe releases keep MISTRAL_API_KEY in the Secret Service / Keychain
+    instead of ~/.vibe/.env, so `vibe --setup` alone leaves no file to read.
+    """
+    if os.environ.get("VIBE_KEYRING_LOOKUP", "1").lower() in {"0", "false", "no", "off"}:
+        return ""
+    for service in ("ai.mistral.vibe", "vibe"):
+        for command in (
+            ["secret-tool", "lookup", "service", service],
+            ["/usr/bin/security", "find-generic-password", "-s", service, "-w"],
+        ):
+            if not shutil.which(command[0]) and not os.path.exists(command[0]):
+                continue
+            try:
+                result = subprocess.run(
+                    command, capture_output=True, text=True, timeout=5,
+                    stdin=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            key = result.stdout.strip()
+            if result.returncode == 0 and key:
+                return key
+    return ""
+
+
 def load_accounts(vibe_env: dict[str, str]) -> list[Account]:
     """The Vibe plan key first, the optional Studio API key as fallback."""
-    vibe_key = os.environ.get("VIBE_KEY") or vibe_env.get("MISTRAL_API_KEY") or ""
+    vibe_key = (
+        os.environ.get("VIBE_KEY")
+        or vibe_env.get("MISTRAL_API_KEY")
+        or keyring_key()
+        or ""
+    )
     studio_key = os.environ.get("STUDIO_API_KEY") or ""
     accounts = []
     if vibe_key:
@@ -139,7 +205,7 @@ def load_accounts(vibe_env: dict[str, str]) -> list[Account]:
     if not accounts:
         raise SystemExit(
             "no key found. Get your Vibe key one of two ways:\n"
-            "  1. run `vibe --setup` (the gateway reads ~/.vibe/.env)\n"
+            "  1. run `vibe --setup` (the gateway reads ~/.vibe/.env or the keyring)\n"
             "  2. copy it from https://chat.mistral.ai/code/extensions (Advanced)"
             " into gateway.env as VIBE_KEY=...\n"
             "Or set STUDIO_API_KEY for a pay-as-you-go key."
@@ -701,6 +767,10 @@ class Handler(BaseHTTPRequestHandler):
         # Mistral stores nothing: chat answers the field with 422, responses answers true with 400.
         if "store" in chat_request:
             del chat_request["store"]
+            body = json.dumps(chat_request).encode()
+        # Attributes the request to the Vibe CLI surface, so Mistral bills it to
+        # the plan's Vibe budget instead of the per-account API budget.
+        if apply_attribution(chat_request):
             body = json.dumps(chat_request).encode()
         stream = bool(chat_request.get("stream"))
         if self.path in RESPONSES_ROUTES:

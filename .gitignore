@@ -4,3 +4,4 @@ pool_state.*.tmp
 usage.db*
 __pycache__/
 *.pyc
+tests/__pycache__/
