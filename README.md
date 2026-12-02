@@ -8,6 +8,12 @@ It uses the same key the official [Mistral Vibe CLI](https://github.com/mistrala
 
 > **Sharing the $150 Vibe allowance with other agents?** See [POOL.md](POOL.md) and the `poolctl` helper.
 
+> **This is a personal fork.** What changed from upstream, the measured evidence for the
+> billing attribution, and the licence position are documented in
+> [FORK.md](FORK.md). Deployment notes for the machine it runs on: [docs/SETUP.md](docs/SETUP.md).
+> Symptom-first fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+> Reading the probe output: [docs/BILLING-PROBE.md](docs/BILLING-PROBE.md).
+
 ## Setup
 
 Requirements: Python 3.10+ and a Mistral Vibe plan with coding included (Pro, Team or Enterprise).
