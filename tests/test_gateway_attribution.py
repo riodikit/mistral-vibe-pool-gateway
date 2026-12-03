@@ -4,6 +4,7 @@
 Run: python3 -m unittest discover -s tests -v   (from ~/mistral-gateway)
 """
 import pathlib
+import os
 import sys
 import unittest
 from unittest import mock
@@ -38,9 +39,16 @@ class TestAttribution(unittest.TestCase):
 
     def test_disabled_header_leaves_request_alone(self):
         request = {"model": "m"}
-        with mock.patch.object(gateway, "VIBE_ATTRIBUTION", False):
+        with mock.patch.dict(os.environ, {"VIBE_ATTRIBUTION": "0"}):
             self.assertFalse(gateway.apply_attribution(request))
         self.assertNotIn("metadata", request)
+
+    def test_attribution_re_enabled_after_env_change(self):
+        """The toggle must take effect after config load, not only at import time."""
+        with mock.patch.dict(os.environ, {"VIBE_ATTRIBUTION": "1"}):
+            self.assertTrue(gateway.attribution_enabled())
+        with mock.patch.dict(os.environ, {"VIBE_ATTRIBUTION": "off"}):
+            self.assertFalse(gateway.attribution_enabled())
 
 
 if __name__ == "__main__":

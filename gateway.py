@@ -48,7 +48,15 @@ LOG = logging.getLogger("mistral-gateway")
 CLIENT_VERSION = os.environ.get("VIBE_CLIENT_VERSION", "3.1.5")
 # Attribute requests to the Vibe CLI surface so they bill against the plan's
 # Vibe budget. Set VIBE_ATTRIBUTION=0 to pass requests through unattributed.
-VIBE_ATTRIBUTION = os.environ.get("VIBE_ATTRIBUTION", "1").lower() not in {"0", "false", "no", "off"}
+#
+# Read lazily, not at import time: gateway.env is loaded inside main(), which runs
+# after this module is imported, so a module-level read would only ever see the
+# process environment and silently ignore the config file.
+_ATTRIBUTION_OFF = {"0", "false", "no", "off"}
+
+
+def attribution_enabled() -> bool:
+    return os.environ.get("VIBE_ATTRIBUTION", "1").lower() not in _ATTRIBUTION_OFF
 
 MISTRAL_CHAT_URL = "https://api.mistral.ai/v1/chat/completions"
 MISTRAL_RESPONSES_URL = "https://api.mistral.ai/v1/responses"
@@ -144,7 +152,7 @@ def apply_attribution(chat_request: dict) -> bool:
     User-Agent, the model name and every other metadata key make no difference.
     Returns True when the payload changed.
     """
-    if not VIBE_ATTRIBUTION:
+    if not attribution_enabled():
         return False
     metadata = chat_request.get("metadata")
     if not isinstance(metadata, dict):

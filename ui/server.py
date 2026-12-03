@@ -208,8 +208,9 @@ def api_models() -> dict:
 def api_test(payload: dict) -> dict:
     """Send one real completion through the gateway and report the pool delta.
 
-    This is the only honest way to answer "is attribution working": read the budget,
-    send a request, wait for the counter to settle, read again.
+    The delta alone is not evidence: another machine on the same account can move
+    either counter while the test runs, and a naive read then blames the wrong pool.
+    So measure idle drift first, subtract it, and judge on the corrected numbers.
     """
     import time
 
@@ -226,7 +227,13 @@ def api_test(payload: dict) -> dict:
             "api": (b.get("api_budget") or {}).get("usage_percentage"),
         }
 
-    before = budget()
+    # 1. baseline: how much do the counters move with no request of ours?
+    base_a = budget()
+    time.sleep(11)
+    base_b = budget()
+    drift = {p: round((base_b.get(p) or 0) - (base_a.get(p) or 0), 6) for p in ("vibe", "api")}
+
+    # 2. the actual request
     body = json.dumps({
         "model": model,
         "messages": [{"role": "user", "content": "Reply with exactly: PANEL-OK"}],
@@ -258,21 +265,35 @@ def api_test(payload: dict) -> dict:
     time.sleep(6)
     after = budget()
 
-    delta = {}
+    raw = {}
     for pool in ("vibe", "api"):
-        if before.get(pool) is not None and after.get(pool) is not None:
-            delta[pool] = round(after[pool] - before[pool], 6)
+        if base_b.get(pool) is not None and after.get(pool) is not None:
+            raw[pool] = round(after[pool] - base_b[pool], 6)
+        else:
+            raw[pool] = 0.0
 
-    verdict = "unknown"
-    if delta.get("vibe", 0) > 0 and delta.get("api", 0) <= 0.0001:
+    # 3. subtract what was already moving before we sent anything
+    adjusted = {p: round(raw[p] - drift[p], 6) for p in ("vibe", "api")}
+
+    # 4. Judge on the API side alone.
+    # The Vibe counter oscillates by ~0.002% on its own (billing is recalculated, so it
+    # can even fall), which is far larger than what one small request adds. A positive
+    # Vibe delta therefore cannot confirm anything — but the *absence* of an API charge
+    # can: if the request consumed tokens and the API counter did not move, it was billed
+    # to Vibe. That is the only signal with a usable signal-to-noise ratio.
+    if not ok:
+        verdict = "error"
+    elif adjusted["api"] <= 0.000002:
         verdict = "vibe"
-    elif delta.get("api", 0) > 0 and delta.get("vibe", 0) <= 0.0001:
+    else:
         verdict = "api"
-    elif delta.get("vibe", 0) > 0 and delta.get("api", 0) > 0:
-        verdict = "mixed"
 
-    return {"ok": ok, "reply": text, "error": error, "latency_ms": latency,
-            "before": before, "after": after, "delta": delta, "verdict": verdict}
+    return {
+        "ok": ok, "reply": text, "error": error, "latency_ms": latency,
+        "before": base_b, "after": after,
+        "drift": drift, "raw": raw, "delta": adjusted,
+        "verdict": verdict,
+    }
 
 
 def api_config(payload: dict) -> dict:

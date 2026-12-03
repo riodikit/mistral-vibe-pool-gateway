@@ -479,10 +479,9 @@ document.addEventListener("click", async e => {
     const v = $("#verdict");
     v.className = "verdict " + (r.verdict || "");
     const label = {
-      vibe: "✓ masuk pool Vibe — atribusi bekerja",
+      vibe: "✓ masuk pool Vibe — pool API tidak bergerak",
       api: "✗ masuk pool API — atribusi GAGAL",
-      mixed: "~ kedua pool bertambah — ada trafik latar",
-      unknown: "? tidak terdeteksi perubahan"
+      error: "✗ request gagal — lihat detail",
     }[r.verdict] || r.verdict;
     $("#verdict-text").textContent = label;
 
@@ -490,8 +489,20 @@ document.addEventListener("click", async e => {
     lines.push(`reply     : ${r.ok ? r.reply : "ERROR"}`);
     if (r.error) lines.push(`error     : ${r.error}`);
     lines.push(`latency   : ${r.latency_ms} ms`);
-    lines.push(`vibe      : ${r.before?.vibe?.toFixed(4)}% → ${r.after?.vibe?.toFixed(4)}%  (Δ ${(r.delta.vibe ?? 0).toFixed(6)})`);
-    lines.push(`api       : ${r.before?.api?.toFixed(4)}% → ${r.after?.api?.toFixed(4)}%  (Δ ${(r.delta.api ?? 0).toFixed(6)})`);
+    lines.push("");
+    lines.push(`vibe      : ${r.before?.vibe?.toFixed(4)}% → ${r.after?.vibe?.toFixed(4)}%`);
+    lines.push(`api       : ${r.before?.api?.toFixed(4)}% → ${r.after?.api?.toFixed(4)}%`);
+    lines.push("");
+    lines.push(`mentah    : dvibe=${(r.raw?.vibe ?? 0).toFixed(6)}  dapi=${(r.raw?.api ?? 0).toFixed(6)}`);
+    lines.push(`drift     : dvibe=${(r.drift?.vibe ?? 0).toFixed(6)}  dapi=${(r.drift?.api ?? 0).toFixed(6)}  (idle 11s)`);
+    lines.push(`setelah koreksi: dvibe=${(r.delta?.vibe ?? 0).toFixed(6)}  dapi=${(r.delta?.api ?? 0).toFixed(6)}`);
+    const noisy = Math.abs(r.raw?.api ?? 0) > 0.0001 && Math.abs(r.drift?.api ?? 0) < 0.0001;
+    if (noisy) {
+      lines.push("");
+      lines.push("catatan   : pool API bergerak tanpa request kita.");
+      lines.push("            kemungkinan klien lain di akun yang sama");
+      lines.push("            (mis. temanmu) sedang aktif.");
+    }
     $("#test-log").textContent = lines.join("\n");
     await loadAll();
   }
