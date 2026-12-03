@@ -13,6 +13,7 @@ It uses the same key the official [Mistral Vibe CLI](https://github.com/mistrala
 > [FORK.md](FORK.md). Deployment notes for the machine it runs on: [docs/SETUP.md](docs/SETUP.md).
 > Symptom-first fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 > Reading the probe output: [docs/BILLING-PROBE.md](docs/BILLING-PROBE.md).
+> Prefer clicking to typing? Local web control panel: [docs/PANEL.md](docs/PANEL.md).
 
 ## Setup
 

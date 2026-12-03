@@ -1,0 +1,20 @@
+[Unit]
+Description=pool panel (web UI for mistral-gateway on :8789)
+After=network-online.target mistral-gateway.service
+Wants=network-online.target
+# the panel is useful even when the gateway is down — it is how you start it again
+After=mistral-gateway.service
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/mistral-gateway/ui
+ExecStart=/usr/bin/python3 /path/to/mistral-gateway/ui/server.py
+Environment="UI_BIND=127.0.0.1"
+Environment="UI_PORT=8789"
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

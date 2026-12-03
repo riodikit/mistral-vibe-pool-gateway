@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Control panel for mistral-gateway.
+
+Serves a single-page UI on loopback and exposes a small JSON API so the panel can
+read budgets, drive the systemd unit, and edit gateway.env without a terminal.
+
+Deliberate choices:
+  * stdlib only — no pip install, runs on the system python.
+  * binds 127.0.0.1 by default; this thing can restart services and rewrite config,
+    so it must not be reachable from the LAN without a deliberate decision.
+  * the Vibe plan key never leaves the server. The browser only sees a masked form;
+    requests to the gateway are made server-side with the real key.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOME = Path.home()
+GATEWAY_DIR = Path(os.environ.get("GATEWAY_DIR", HOME / "mistral-gateway"))
+ENV_FILE = GATEWAY_DIR / "gateway.env"
+UNIT = "mistral-gateway.service"
+UI_BIND = os.environ.get("UI_BIND", "127.0.0.1")
+UI_PORT = int(os.environ.get("UI_PORT", "8789"))
+HTML_FILE = Path(__file__).with_name("index.html")
+
+SECRET_RE = re.compile(r"^(VIBE_KEY|STUDIO_API_KEY|GATEWAY_KEY)$")
+
+
+# ---------------------------------------------------------------- env handling
+
+def read_env() -> dict[str, str]:
+    """Parse gateway.env into a dict, ignoring comments and blanks."""
+    out: dict[str, str] = {}
+    if not ENV_FILE.exists():
+        return out
+    for line in ENV_FILE.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def write_env(updates: dict[str, str]) -> None:
+    """Rewrite gateway.env in place, preserving comments and key order.
+
+    Only the named keys are touched; unknown lines survive verbatim so a hand-edited
+    file does not lose its notes.
+    """
+    lines = ENV_FILE.read_text().splitlines() if ENV_FILE.exists() else []
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.partition("=")[0].strip()
+            if key in updates:
+                out.append(f"{key}={updates[key]}")
+                seen.add(key)
+                continue
+        out.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            out.append(f"{key}={value}")
+    ENV_FILE.write_text("\n".join(out) + "\n")
+    ENV_FILE.chmod(0o600)
+
+
+def mask(value: str) -> str:
+    """Never return a whole secret to the browser."""
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "•" * len(value)
+    return f"{value[:5]}{'•' * 10}{value[-2:]}  ({len(value)} chars)"
+
+
+def gateway_creds() -> tuple[str, str]:
+    """Return (base_url, gateway_key) for server-side calls into the gateway."""
+    env = read_env()
+    port = env.get("PORT") or "8788"
+    bind = env.get("BIND") or "127.0.0.1"
+    host = "127.0.0.1" if bind in ("0.0.0.0", "::") else bind
+    return f"http://{host}:{port}", env.get("GATEWAY_KEY", "")
+
+
+# ------------------------------------------------------------ gateway upstream
+
+def gw_get(path: str, timeout: float = 8.0):
+    base, key = gateway_creds()
+    req = urllib.request.Request(f"{base}{path}")
+    if key:
+        req.add_header("Authorization", f"Bearer {key}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return True, json.load(r)
+    except urllib.error.HTTPError as e:
+        return False, {"error": f"HTTP {e.code}", "detail": e.read()[:300].decode("utf-8", "replace")}
+    except Exception as e:  # connection refused, timeout, bad JSON
+        return False, {"error": type(e).__name__, "detail": str(e)}
+
+
+def systemctl(action: str) -> tuple[bool, str]:
+    """Drive the user unit. `action` is whitelisted — never interpolate raw input."""
+    if action not in {"start", "stop", "restart", "is-active", "is-enabled"}:
+        return False, "unsupported action"
+    cmd = ["systemctl", "--user", action, UNIT]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        return p.returncode == 0, (p.stdout or p.stderr or "").strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def service_state() -> dict:
+    return {
+        "active": systemctl("is-active")[1] == "active",
+        "enabled": systemctl("is-enabled")[1] == "enabled",
+    }
+
+
+# ------------------------------------------------------------------- api routes
+
+def api_state() -> dict:
+    ok_health, health = gw_get("/health")
+    ok_quota, quota = gw_get("/quota")
+    ok_usage, usage = gw_get("/usage")
+    ok_models, models = gw_get("/v1/models")
+
+    vibe = api = None
+    if ok_quota and isinstance(quota.get("budget"), dict):
+        b = quota["budget"]
+        vibe = b.get("vibe_budget")
+        api = b.get("api_budget")
+
+    rows_raw = usage.get("usage", []) if ok_usage else []
+    rows = [r for r in rows_raw if isinstance(r, dict)] if isinstance(rows_raw, list) else []
+    today = rows[0].get("day") if rows else None
+    today_rows = [r for r in rows if r.get("day") == today]
+    totals_today = {
+        "requests": sum(int(r.get("requests") or 0) for r in today_rows),
+        "prompt_tokens": sum(int(r.get("prompt_tokens") or 0) for r in today_rows),
+        "completion_tokens": sum(int(r.get("completion_tokens") or 0) for r in today_rows),
+        "cached_tokens": sum(int(r.get("cached_tokens") or 0) for r in today_rows),
+    }
+
+    model_raw = models.get("data", []) if ok_models else []
+    model_list = [m for m in model_raw if isinstance(m, dict)] if isinstance(model_raw, list) else []
+    env = read_env()
+
+    return {
+        "gateway": {
+            "up": ok_health,
+            "version": health.get("version"),
+            "accounts": health.get("accounts"),
+            "serving": health.get("serving"),
+            "base_url": f"{gateway_creds()[0]}/v1",
+        },
+        "service": service_state(),
+        "plan": (quota.get("subscription") if ok_quota else None),
+        "pools": {"vibe": vibe, "api": api},
+        "usage": {"today": today, "totals": totals_today, "rows": rows[:30]},
+        "models": {
+            "count": len(model_list),
+            "vision": sum(1 for m in model_list if (m.get("capabilities") or {}).get("vision")),
+            "context_max": max((m.get("max_context_length") or 0) for m in model_list) if model_list else 0,
+        },
+        "config": {
+            "bind": env.get("BIND", "127.0.0.1"),
+            "port": env.get("PORT", "8788"),
+            "attribution": env.get("VIBE_ATTRIBUTION", "1") not in {"0", "false", "no", "off"},
+            "gateway_key": mask(env.get("GATEWAY_KEY", "")),
+            "has_key": bool(env.get("GATEWAY_KEY")),
+            "has_vibe_key": bool(env.get("VIBE_KEY")),
+        },
+    }
+
+
+def api_models() -> dict:
+    ok, data = gw_get("/v1/models")
+    if not ok:
+        return {"error": data}
+    out = []
+    for m in data.get("data", []):
+        caps = m.get("capabilities") or {}
+        out.append({
+            "id": m.get("id"),
+            "name": m.get("name") or m.get("id"),
+            "context": m.get("max_context_length"),
+            "vision": bool(caps.get("vision")),
+            "tools": bool(caps.get("function_calling")),
+        })
+    out.sort(key=lambda m: (m["name"] or "").lower())
+    return {"models": out}
+
+
+def api_test(payload: dict) -> dict:
+    """Send one real completion through the gateway and report the pool delta.
+
+    This is the only honest way to answer "is attribution working": read the budget,
+    send a request, wait for the counter to settle, read again.
+    """
+    import time
+
+    model = payload.get("model") or "mistral-small-latest"
+    base, key = gateway_creds()
+
+    def budget() -> dict:
+        ok, q = gw_get("/quota", timeout=15)
+        if not ok:
+            return {}
+        b = q.get("budget", {})
+        return {
+            "vibe": (b.get("vibe_budget") or {}).get("usage_percentage"),
+            "api": (b.get("api_budget") or {}).get("usage_percentage"),
+        }
+
+    before = budget()
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with exactly: PANEL-OK"}],
+        "max_tokens": 12,
+    }).encode()
+    req = urllib.request.Request(f"{base}/v1/chat/completions", data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    if key:
+        req.add_header("Authorization", f"Bearer {key}")
+
+    started = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            reply = json.load(r)
+        latency = int((time.time() - started) * 1000)
+        text = (reply["choices"][0]["message"].get("content") or "").strip()
+        ok = True
+        error = None
+    except urllib.error.HTTPError as e:
+        latency = int((time.time() - started) * 1000)
+        text, ok = None, False
+        error = f"HTTP {e.code}: {e.read()[:200].decode('utf-8', 'replace')}"
+    except Exception as e:
+        latency = int((time.time() - started) * 1000)
+        text, ok = None, False
+        error = f"{type(e).__name__}: {e}"
+
+    # counters lag a few seconds; without this wait the delta lands on the next read
+    time.sleep(6)
+    after = budget()
+
+    delta = {}
+    for pool in ("vibe", "api"):
+        if before.get(pool) is not None and after.get(pool) is not None:
+            delta[pool] = round(after[pool] - before[pool], 6)
+
+    verdict = "unknown"
+    if delta.get("vibe", 0) > 0 and delta.get("api", 0) <= 0.0001:
+        verdict = "vibe"
+    elif delta.get("api", 0) > 0 and delta.get("vibe", 0) <= 0.0001:
+        verdict = "api"
+    elif delta.get("vibe", 0) > 0 and delta.get("api", 0) > 0:
+        verdict = "mixed"
+
+    return {"ok": ok, "reply": text, "error": error, "latency_ms": latency,
+            "before": before, "after": after, "delta": delta, "verdict": verdict}
+
+
+def api_config(payload: dict) -> dict:
+    updates: dict[str, str] = {}
+    if "bind" in payload:
+        bind = str(payload["bind"]).strip()
+        if not re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", bind):
+            return {"error": "BIND must be an IPv4 address"}
+        updates["BIND"] = bind
+    if "port" in payload:
+        try:
+            port = int(payload["port"])
+        except (TypeError, ValueError):
+            return {"error": "PORT must be a number"}
+        if not 1 <= port <= 65535:
+            return {"error": "PORT out of range"}
+        updates["PORT"] = str(port)
+    if "attribution" in payload:
+        updates["VIBE_ATTRIBUTION"] = "1" if payload["attribution"] else "0"
+    if not updates:
+        return {"error": "nothing to change"}
+    write_env(updates)
+    return {"saved": updates, "restart_required": True}
+
+
+def api_rotate_key() -> dict:
+    new_key = "sk-gw-" + secrets.token_hex(12)
+    write_env({"GATEWAY_KEY": new_key})
+    return {"rotated": True, "gateway_key": mask(new_key),
+            "note": "clients must be updated; the panel keeps working because it reads gateway.env"}
+
+
+# --------------------------------------------------------------------- routing
+
+ROUTES_GET = {"/api/state": api_state, "/api/models": api_models}
+ROUTES_POST = {"config": api_config, "test": api_test}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "pool-panel/1.0"
+
+    def log_message(self, fmt, *args):  # quieter than default; keep a one-liner
+        print(f"  {self.address_string()} {fmt % args}", flush=True)
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # no external resources are used by the page; forbid them outright
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj).encode(), "application/json")
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            try:
+                self._send(200, HTML_FILE.read_bytes(), "text/html; charset=utf-8")
+            except FileNotFoundError:
+                self._send(500, b"index.html missing", "text/plain")
+            return
+        if path == "/api/state":
+            return self._json(api_state())
+        if path == "/api/models":
+            return self._json(api_models())
+        if path == "/favicon.ico":
+            return self._send(204, b"", "image/x-icon")
+        self._json({"error": f"unknown route {path}"}, 404)
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            return self._json({"error": "invalid JSON"}, 400)
+
+        if path.startswith("/api/service/"):
+            action = path.rsplit("/", 1)[-1]
+            ok, out = systemctl(action)
+            return self._json({"ok": ok, "result": out, "state": service_state()})
+        if path == "/api/config":
+            return self._json(api_config(payload))
+        if path == "/api/test":
+            return self._json(api_test(payload))
+        if path == "/api/key/rotate":
+            return self._json(api_rotate_key())
+        self._json({"error": f"unknown route {path}"}, 404)
+
+
+def main():
+    if not HTML_FILE.exists():
+        raise SystemExit(f"missing {HTML_FILE}")
+    srv = ThreadingHTTPServer((UI_BIND, UI_PORT), Handler)
+    print(f"pool panel  ->  http://{UI_BIND}:{UI_PORT}")
+    print(f"gateway dir ->  {GATEWAY_DIR}")
+    print("Ctrl-C to stop")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+
+
+if __name__ == "__main__":
+    main()
