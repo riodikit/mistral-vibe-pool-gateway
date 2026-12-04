@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { api } from "../api"
 import type { Model, TestResult } from "../api"
 
@@ -9,14 +9,25 @@ export function AttributionTest({
   models: Model[]
   onRan: () => void
 }) {
-  const [model, setModel] = useState(
-    models.find((m) => m.id === "mistral-small-latest")?.id ?? models[0]?.id ?? "",
-  )
+  const [model, setModel] = useState("")
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<TestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // The model list arrives a moment after the first paint. Seeding useState from
+  // props only at mount left the select empty and the button permanently disabled
+  // on a fresh load, which reads as "the test is broken" rather than "not ready".
+  useEffect(() => {
+    if (models.length === 0) return
+    setModel((current) =>
+      current && models.some((m) => m.id === current)
+        ? current
+        : (models.find((m) => m.id === "mistral-small-latest")?.id ?? models[0].id),
+    )
+  }, [models])
+
   async function run() {
+    if (!model) return
     setBusy(true)
     setError(null)
     setResult(null)

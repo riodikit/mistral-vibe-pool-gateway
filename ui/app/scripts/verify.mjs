@@ -294,6 +294,16 @@ try {
     await page.mouse.move(0, 0)
   }
 
+  // ---- the attribution test must be runnable once the model list arrives.
+  // (The select was seeded from props at mount, so on a fresh load it stayed
+  // empty and the button stayed disabled forever.)
+  await page.locator(".rail").getByRole("button", { name: "Konfigurasi", exact: true }).click()
+  await page.waitForTimeout(250)
+  const runBtn = page.getByRole("button", { name: "Jalankan", exact: true })
+  const disabled = await runBtn.isDisabled()
+  const chosen = await page.locator("#test-model").inputValue()
+  check(!disabled && chosen.length > 0, "attribution test is runnable with a model chosen", `model=${chosen} disabled=${disabled}`)
+
   // ---- the rail scrolls to each section and marks it current
   for (const label of ["Konfigurasi", "Model", "Request"]) {
     // scoped to the rail: the history card also has a "Konfigurasi" button
