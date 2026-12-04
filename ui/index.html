@@ -192,13 +192,13 @@
   .gauge-read .of{font-size:11px;line-height:15px;color:var(--txt-3);margin-top:3px}
 
   /* the glass capsule */
-  .capsule{position:relative;height:34px;border-radius:17px;overflow:hidden;isolation:isolate}
+  .capsule{position:relative;height:44px;border-radius:22px;overflow:hidden;isolation:isolate}
   .capsule .lens{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2}
   .capsule .fallback{
-    position:absolute;inset:0;border-radius:17px;background:var(--raise);
+    position:absolute;inset:0;border-radius:22px;background:var(--raise);
     overflow:hidden;z-index:1;
   }
-  .capsule .fallback > b{display:block;height:100%;border-radius:17px;
+  .capsule .fallback > b{display:block;height:100%;border-radius:22px;
     transition:width 480ms var(--ease)}
   .capsule .fallback > b.vibe{background:linear-gradient(90deg,var(--accent),var(--accent-2))}
   .capsule .fallback > b.api{background:var(--txt-2)}
@@ -704,38 +704,62 @@ uniform vec3  u_track;
 uniform vec3  u_rim;
 uniform float u_lens;
 uniform float u_ticks;
+uniform vec3  u_spec;
 
 float sdPill(vec2 p, vec2 b, float r){
   vec2 q = abs(p) - b + r;
   return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-/* what sits underneath the glass */
+float hash11(float n){
+  return fract(sin(n * 127.1) * 43758.5453);
+}
+
+/* what sits BEHIND the glass. It has to have structure, otherwise a lens has
+   nothing to bend and it reads as a flat gradient no matter how correct the
+   maths is. */
 vec3 under(vec2 px){
   vec2 uv = px / u_res;
-  vec3 c = u_track;
-
   float x = clamp(uv.x, 0.0, 1.0);
-  float inside = smoothstep(u_pct + 0.002, u_pct - 0.002, x);
 
-  vec3 liquid = mix(u_acc, u_acc2, smoothstep(0.0, 1.0, uv.y));
+  /* dark inner well, slightly lighter toward the top like a lit tube */
+  vec3 c = mix(u_track * 0.62, u_track * 1.35, smoothstep(0.0, 1.0, uv.y));
+
+  float inside = smoothstep(u_pct + 0.0015, u_pct - 0.0015, x);
+
+  /* the liquid: vertical gradient, brighter at the surface */
+  vec3 liquid = mix(u_acc * 0.72, u_acc2, smoothstep(0.0, 1.0, uv.y));
+  liquid = mix(liquid, u_acc2, smoothstep(0.75, 1.0, uv.y) * 0.35);
   c = mix(c, liquid, inside);
 
-  /* meniscus: a bright cap at the head of the liquid */
-  float head = exp(-pow((x - u_pct) / 0.012, 2.0)) * inside;
-  c = mix(c, u_acc2, head * 0.45);
+  /* --- dense engraved rulings: the thing the magnifier bends --- */
+  float fine   = fract(x * 690.0);          // 1px-ish rulings
+  float ticksF = 1.0 - smoothstep(0.0, 0.42, fine);
+  float major  = fract(x * 46.0);
+  float ticksM = 1.0 - smoothstep(0.0, 0.16, major);
+  c = mix(c, c + 0.085, ticksF * 0.55);
+  c = mix(c, c + 0.16,  ticksM * 0.8);
 
-  /* a real 2.4% fill is only a few pixels wide and reads as an end cap, so the
-     exact value also gets a thin marker. It states the position, it does not
-     inflate the amount. */
-  float mark = 1.0 - smoothstep(0.0, 1.6 / u_res.x * 92.0, abs(x - u_pct));
-  c = mix(c, u_acc2, mark * 0.95);
+  /* --- numerals on the scale every 25% --- */
+  float seg = x * 5.0;
+  float slab = 1.0 - abs(fract(seg) - 0.5) * 2.0;
+  float inBand = smoothstep(0.62, 0.86, uv.y) * (1.0 - smoothstep(0.86, 0.97, uv.y));
+  c = mix(c, c + 0.10, smoothstep(0.55, 0.95, slab) * inBand * 0.45);
 
-  /* calibration ticks, faint, above the liquid */
-  float t = fract(x * 92.0);
-  float tick = 1.0 - smoothstep(0.0, 0.16, t);
-  float band = smoothstep(0.55, 1.0, uv.y) * (1.0 - smoothstep(0.0, 0.45, uv.y));
-  c = mix(c, c * 1.0 + 0.055, tick * band * u_ticks);
+  /* --- the meniscus: real edge, dark below, bright above --- */
+  float hx = (x - u_pct);
+  float edgeW = 2.2 / u_res.x;
+  float men = exp(-pow(hx / (edgeW * 2.5), 2.0)) * inside;
+  c = mix(c, u_acc2 * 1.25, men * 0.65);
+  c = mix(c, c * 0.55, exp(-pow((hx - edgeW * 2.0) / (edgeW * 3.0), 2.0)) * inside * 0.5);
+
+  /* a hairline marker so a 2.4% reading is legible at true scale */
+  float mark = 1.0 - smoothstep(0.0, 1.4 / u_res.x * 46.0, abs(hx));
+  c = mix(c, u_acc2, mark * 0.9);
+
+  /* --- film grain, so the surface has micro-structure to refract --- */
+  float grain = hash11(floor(px.x * 0.5) + floor(px.y * 0.5) * 57.0);
+  c += (grain - 0.5) * 0.022;
 
   return c;
 }
@@ -762,8 +786,11 @@ void main(){
   float thick = smoothstep(-b.y * 0.92, 0.0, d);
   thick = pow(clamp(thick, 0.0, 1.0), 1.9);
 
-  /* convex lens bends the ray inward near the edge */
-  vec2 disp = n * thick * u_lens * 15.0;
+  /* convex lens bends the ray inward near the edge. The capsule is wide and
+     shallow, so the horizontal pull is much stronger than the vertical one —
+     with a symmetric displacement the glass was invisible. */
+  vec2 pulled = vec2(n.x * 2.4, n.y * 0.45);
+  vec2 disp = normalize(pulled + vec2(1e-6)) * thick * u_lens * 26.0;
 
   /* dispersion: R bends most, B least */
   vec3 col;
@@ -771,15 +798,26 @@ void main(){
   col.g = under(px + disp * 1.00).g;
   col.b = under(px + disp * 0.88).b;
 
-  /* two-direction Fresnel rim */
-  float fres = pow(thick, 3.0);
-  float rimL = smoothstep(0.45, 1.0, -(n.x * 0.5 + 0.5)) * fres;
-  float rimR = smoothstep(0.45, 1.0,  (n.x * 0.5 + 0.5)) * fres;
-  col += u_rim * (rimL + rimR) * 0.55;
-  col += u_rim * fres * 0.16;
+  /* ---- specular: two bright arcs, top and bottom, like a glass tube ---- */
+  float band = 1.0 - abs(p.y) / hres.y;           // 1 at centre, 0 at edges
+  float topArc = smoothstep(0.55, 0.93, p.y / hres.y);
+  float botArc = smoothstep(0.62, 0.94, -p.y / hres.y);
+  col += u_spec * topArc * 0.40;
+  col += u_spec * botArc * 0.13;
 
-  /* soft top sheen, like light on a glass tube */
-  col += u_rim * smoothstep(0.6, 1.0, 1.0 - abs(p.y) / hres.y) * 0.05;
+  /* Fresnel: bright where the surface turns away from the viewer */
+  float fres = pow(thick, 2.6);
+  float rimL = smoothstep(0.30, 1.0, -(n.x * 0.5 + 0.5)) * fres;
+  float rimR = smoothstep(0.30, 1.0,  (n.x * 0.5 + 0.5)) * fres;
+  col += u_rim * (rimL + rimR) * 0.85;
+  col += u_rim * fres * 0.22;
+
+  /* inner shadow under the top edge — sells the thickness */
+  col *= mix(0.62, 1.0, smoothstep(0.0, 0.30, 1.0 - p.y / hres.y * 0.5));
+
+  /* chromatic caustic just inside the rim */
+  col.r += rimL * 0.055;
+  col.b += rimR * 0.045;
 
   fragColor = vec4(col, cover);
 }`;
@@ -831,7 +869,7 @@ function makeLens(canvasId, capId, colors){
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks"]){
+    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks","u_spec"]){
       u[name] = gl.getUniformLocation(prog, name);
     }
   } catch (err) {
@@ -880,6 +918,7 @@ function makeLens(canvasId, capId, colors){
     gl.uniform3fv(u.u_rim,  hexToRgb(colors.rim()));
     gl.uniform1f(u.u_lens, strength);
     gl.uniform1f(u.u_ticks, 1.0);
+    gl.uniform3fv(u.u_spec, hexToRgb(colors.spec()));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
@@ -904,13 +943,15 @@ const lenses = {
     acc:  () => cssVar("--accent", "#c8923f"),
     acc2: () => cssVar("--accent-2", "#e8b96a"),
     track:() => cssVar("--raise", "#242428"),
-    rim:  () => cssVar("--accent-2", "#e8b96a")
+    rim:  () => cssVar("--accent-2", "#e8b96a"),
+    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#fff6e2"
   }),
   api: makeLens("lens-api", "cap-api", {
     acc:  () => cssVar("--txt-2", "#a0a0a8"),
     acc2: () => cssVar("--txt", "#ededed"),
     track:() => cssVar("--raise", "#242428"),
-    rim:  () => cssVar("--txt-3", "#7e7e88")
+    rim:  () => cssVar("--txt-3", "#888892"),
+    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#e8eaf0"
   })
 };
 
