@@ -21,7 +21,14 @@
     --accent-ink:#16110a;
     --ok:#4cc38a;
     --bad:#e5484d;
-    --danger:#f0533f;
+    /* ONE ramp for every quota bar. Teal = plenty left, amber = half,
+       orange = close, red = nearly spent. Shared on purpose: two bars in
+       different colour families read as two unrelated widgets. */
+    --ramp-0:#4f9d9a;
+    --ramp-1:#7d9450;
+    --ramp-2:#bf9642;
+    --ramp-3:#d1703a;
+    --ramp-4:#e5484d;
     --shadow:0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.35);
     --shadow-rail:0 1px 2px rgba(0,0,0,.5), 0 18px 44px rgba(0,0,0,.45);
     --sans:Inter,"Segoe UI",system-ui,sans-serif;
@@ -47,7 +54,12 @@
     --accent-ink:#fffaf2;
     --ok:#2e7d32;
     --bad:#c0392b;
-    --danger:#d1452f;
+    /* same ramp, darkened so it holds up on white */
+    --ramp-0:#2f7d7a;
+    --ramp-1:#6d8340;
+    --ramp-2:#a8792c;
+    --ramp-3:#b4551f;
+    --ramp-4:#c0392b;
     --shadow:0 1px 2px rgba(26,26,26,.04), 0 12px 32px rgba(26,26,26,.07);
     --shadow-rail:0 1px 2px rgba(26,26,26,.10), 0 14px 36px rgba(26,26,26,.16);
   }
@@ -202,11 +214,11 @@
   }
   .capsule .fallback > b{display:block;height:100%;border-radius:22px;
     transition:width 480ms var(--ease)}
-  .capsule .fallback > b.vibe{background:linear-gradient(90deg,
-    var(--accent) 0%, var(--accent-2) 30%, #d98a3a 62%, var(--danger) 92%)}
+  /* fallback path: the same shared ramp, so no-WebGL2 reads identically */
+  .capsule .fallback > b.vibe,
   .capsule .fallback > b.api{background:linear-gradient(90deg,
-    var(--txt-2) 0%, #c9b08c 45%, var(--danger) 88%)}
-  .capsule .fallback > b.api.crit{background:var(--danger)}
+    var(--ramp-0) 0%, var(--ramp-1) 34%, var(--ramp-2) 56%,
+    var(--ramp-3) 76%, var(--ramp-4) 94%)}
   /* once the shader is live the CSS bar is hidden; kept as the no-WebGL2 path */
   .capsule.gl .fallback{visibility:hidden}
 
@@ -788,14 +800,17 @@ out vec4 fragColor;
 
 uniform vec2  u_res;
 uniform float u_pct;
-uniform vec3  u_acc;
-uniform vec3  u_acc2;
 uniform vec3  u_track;
 uniform vec3  u_rim;
 uniform float u_lens;
 uniform float u_ticks;
 uniform vec3  u_spec;
-uniform vec3  u_danger;
+/* one ramp, shared by every bar: amount left -> running out */
+uniform vec3  u_r0;
+uniform vec3  u_r1;
+uniform vec3  u_r2;
+uniform vec3  u_r3;
+uniform vec3  u_r4;
 
 float sdPill(vec2 p, vec2 b, float r){
   vec2 q = abs(p) - b + r;
@@ -804,6 +819,17 @@ float sdPill(vec2 p, vec2 b, float r){
 
 float hash11(float n){
   return fract(sin(n * 127.1) * 43758.5453);
+}
+
+/* The single scale every quota bar uses. Teal means plenty left, amber is
+   halfway, orange is getting close, red means nearly spent. Both bars share it,
+   so a full bar and an empty one are obviously the same instrument. */
+vec3 ramp(float t){
+  t = clamp(t, 0.0, 1.0);
+  if (t < 0.38) return mix(u_r0, u_r1, t / 0.38);
+  if (t < 0.62) return mix(u_r1, u_r2, (t - 0.38) / 0.24);
+  if (t < 0.82) return mix(u_r2, u_r3, (t - 0.62) / 0.20);
+  return mix(u_r3, u_r4, (t - 0.82) / 0.18);
 }
 
 /* what sits BEHIND the glass. It has to have structure, otherwise a lens has
@@ -818,17 +844,15 @@ vec3 under(vec2 px){
 
   float inside = smoothstep(u_pct + 0.0015, u_pct - 0.0015, x);
 
-  /* The liquid ramps with POSITION, not with the fill level: near the left it is
-     the cool accent, and by 85% it is red. A bar filled to 30% therefore shows
-     only cool liquid, and one filled to 90% is red where it matters — the colour
-     states where you are on the scale, which is what a limit bar is for. */
-  float heat = smoothstep(0.18, 0.95, x);
-  vec3 hot = mix(u_acc, u_danger, heat);
-  vec3 hotTop = mix(u_acc2, u_danger * 1.18, heat);
+  /* Both bars run the same ramp, indexed by POSITION on the shared scale, so the
+     same x is the same colour on both. A bar 2% full shows only the teal end; one
+     at 88% is orange going red exactly where it is running out. */
+  vec3 hot = ramp(x);
+  vec3 hotTop = ramp(x) * 1.22;
 
   /* vertical gradient, brighter at the surface, so the glass has depth */
-  vec3 liquid = mix(hot * 0.74, hotTop, smoothstep(0.0, 1.0, uv.y));
-  liquid = mix(liquid, hotTop, smoothstep(0.75, 1.0, uv.y) * 0.32);
+  vec3 liquid = mix(hot * 0.80, hotTop, smoothstep(0.0, 1.0, uv.y));
+  liquid = mix(liquid, hotTop, smoothstep(0.75, 1.0, uv.y) * 0.30);
   c = mix(c, liquid, inside);
 
   /* --- dense engraved rulings: the thing the magnifier bends --- */
@@ -968,7 +992,8 @@ function makeLens(canvasId, capId, colors){
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks","u_spec","u_danger"]){
+    for (const name of ["u_res","u_pct","u_track","u_rim","u_lens","u_ticks","u_spec",
+                        "u_r0","u_r1","u_r2","u_r3","u_r4"]){
       u[name] = gl.getUniformLocation(prog, name);
     }
   } catch (err) {
@@ -1011,14 +1036,15 @@ function makeLens(canvasId, capId, colors){
     gl.useProgram(prog);
     gl.uniform2f(u.u_res, canvas.width, canvas.height);
     gl.uniform1f(u.u_pct, Math.min(1, Math.max(0, pctVal / 100)));
-    gl.uniform3fv(u.u_acc,  hexToRgb(colors.acc()));
-    gl.uniform3fv(u.u_acc2, hexToRgb(colors.acc2()));
-    gl.uniform3fv(u.u_track,hexToRgb(colors.track()));
-    gl.uniform3fv(u.u_rim,  hexToRgb(colors.rim()));
+    gl.uniform3fv(u.u_track,hexToRgb(cssVar("--raise", "#242428")));
+    gl.uniform3fv(u.u_rim,  hexToRgb(cssVar("--ramp-2", "#c2a05a")));
     gl.uniform1f(u.u_lens, strength);
     gl.uniform1f(u.u_ticks, 1.0);
     gl.uniform3fv(u.u_spec, hexToRgb(colors.spec()));
-    gl.uniform3fv(u.u_danger, hexToRgb(cssVar("--danger", "#e5484d")));
+    /* the same five stops on both bars: this is what makes them one instrument */
+    for (let i = 0; i < 5; i++){
+      gl.uniform3fv(u["u_r" + i], hexToRgb(cssVar("--ramp-" + i, RAMP_FALLBACK[i])));
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
@@ -1038,20 +1064,17 @@ function makeLens(canvasId, capId, colors){
   };
 }
 
+/* Both bars deliberately share one colour scale AND one specular — only then do they
+   read as the same instrument. Measured difference at the same x was ~30 RGB when the
+   spec tints differed. */
+const RAMP_FALLBACK = ["#4f9d9a", "#7d9450", "#bf9642", "#d1703a", "#e5484d"];
+
 const lenses = {
   vibe: makeLens("lens-vibe", "cap-vibe", {
-    acc:  () => cssVar("--accent", "#c8923f"),
-    acc2: () => cssVar("--accent-2", "#e8b96a"),
-    track:() => cssVar("--raise", "#242428"),
-    rim:  () => cssVar("--accent-2", "#e8b96a"),
-    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#fff6e2"
+    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#f3f0e6"
   }),
   api: makeLens("lens-api", "cap-api", {
-    acc:  () => cssVar("--txt-2", "#a0a0a8"),
-    acc2: () => cssVar("--txt", "#ededed"),
-    track:() => cssVar("--raise", "#242428"),
-    rim:  () => cssVar("--txt-3", "#888892"),
-    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#e8eaf0"
+    spec: () => document.documentElement.dataset.theme === "light" ? "#ffffff" : "#f3f0e6"
   })
 };
 
