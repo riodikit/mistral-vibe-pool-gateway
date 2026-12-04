@@ -21,6 +21,7 @@
     --accent-ink:#16110a;
     --ok:#4cc38a;
     --bad:#e5484d;
+    --danger:#f0533f;
     --shadow:0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.35);
     --shadow-rail:0 1px 2px rgba(0,0,0,.5), 0 18px 44px rgba(0,0,0,.45);
     --sans:Inter,"Segoe UI",system-ui,sans-serif;
@@ -46,6 +47,7 @@
     --accent-ink:#fffaf2;
     --ok:#2e7d32;
     --bad:#c0392b;
+    --danger:#d1452f;
     --shadow:0 1px 2px rgba(26,26,26,.04), 0 12px 32px rgba(26,26,26,.07);
     --shadow-rail:0 1px 2px rgba(26,26,26,.10), 0 14px 36px rgba(26,26,26,.16);
   }
@@ -200,9 +202,11 @@
   }
   .capsule .fallback > b{display:block;height:100%;border-radius:22px;
     transition:width 480ms var(--ease)}
-  .capsule .fallback > b.vibe{background:linear-gradient(90deg,var(--accent),var(--accent-2))}
-  .capsule .fallback > b.api{background:var(--txt-2)}
-  .capsule .fallback > b.api.crit{background:var(--bad)}
+  .capsule .fallback > b.vibe{background:linear-gradient(90deg,
+    var(--accent) 0%, var(--accent-2) 30%, #d98a3a 62%, var(--danger) 92%)}
+  .capsule .fallback > b.api{background:linear-gradient(90deg,
+    var(--txt-2) 0%, #c9b08c 45%, var(--danger) 88%)}
+  .capsule .fallback > b.api.crit{background:var(--danger)}
   /* once the shader is live the CSS bar is hidden; kept as the no-WebGL2 path */
   .capsule.gl .fallback{visibility:hidden}
 
@@ -791,6 +795,7 @@ uniform vec3  u_rim;
 uniform float u_lens;
 uniform float u_ticks;
 uniform vec3  u_spec;
+uniform vec3  u_danger;
 
 float sdPill(vec2 p, vec2 b, float r){
   vec2 q = abs(p) - b + r;
@@ -813,9 +818,17 @@ vec3 under(vec2 px){
 
   float inside = smoothstep(u_pct + 0.0015, u_pct - 0.0015, x);
 
-  /* the liquid: vertical gradient, brighter at the surface */
-  vec3 liquid = mix(u_acc * 0.72, u_acc2, smoothstep(0.0, 1.0, uv.y));
-  liquid = mix(liquid, u_acc2, smoothstep(0.75, 1.0, uv.y) * 0.35);
+  /* The liquid ramps with POSITION, not with the fill level: near the left it is
+     the cool accent, and by 85% it is red. A bar filled to 30% therefore shows
+     only cool liquid, and one filled to 90% is red where it matters — the colour
+     states where you are on the scale, which is what a limit bar is for. */
+  float heat = smoothstep(0.18, 0.95, x);
+  vec3 hot = mix(u_acc, u_danger, heat);
+  vec3 hotTop = mix(u_acc2, u_danger * 1.18, heat);
+
+  /* vertical gradient, brighter at the surface, so the glass has depth */
+  vec3 liquid = mix(hot * 0.74, hotTop, smoothstep(0.0, 1.0, uv.y));
+  liquid = mix(liquid, hotTop, smoothstep(0.75, 1.0, uv.y) * 0.32);
   c = mix(c, liquid, inside);
 
   /* --- dense engraved rulings: the thing the magnifier bends --- */
@@ -836,12 +849,12 @@ vec3 under(vec2 px){
   float hx = (x - u_pct);
   float edgeW = 2.2 / u_res.x;
   float men = exp(-pow(hx / (edgeW * 2.5), 2.0)) * inside;
-  c = mix(c, u_acc2 * 1.25, men * 0.65);
+  c = mix(c, hotTop * 1.15, men * 0.65);
   c = mix(c, c * 0.55, exp(-pow((hx - edgeW * 2.0) / (edgeW * 3.0), 2.0)) * inside * 0.5);
 
   /* a hairline marker so a 2.4% reading is legible at true scale */
   float mark = 1.0 - smoothstep(0.0, 1.4 / u_res.x * 46.0, abs(hx));
-  c = mix(c, u_acc2, mark * 0.9);
+  c = mix(c, hot, mark * 0.9);
 
   /* --- film grain, so the surface has micro-structure to refract --- */
   float grain = hash11(floor(px.x * 0.5) + floor(px.y * 0.5) * 57.0);
@@ -955,7 +968,7 @@ function makeLens(canvasId, capId, colors){
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks","u_spec"]){
+    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks","u_spec","u_danger"]){
       u[name] = gl.getUniformLocation(prog, name);
     }
   } catch (err) {
@@ -1005,6 +1018,7 @@ function makeLens(canvasId, capId, colors){
     gl.uniform1f(u.u_lens, strength);
     gl.uniform1f(u.u_ticks, 1.0);
     gl.uniform3fv(u.u_spec, hexToRgb(colors.spec()));
+    gl.uniform3fv(u.u_danger, hexToRgb(cssVar("--danger", "#e5484d")));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
