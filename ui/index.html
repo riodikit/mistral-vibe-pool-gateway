@@ -283,6 +283,22 @@
   .rx-foot{font-size:10px;line-height:14px;color:var(--txt-3);margin-top:10px;
     padding-top:8px;border-top:1px solid var(--hair)}
 
+  /* pool badge — deliberately NOT on the quota ramp: that ramp means "how much is
+     left", and reusing it here would imply these two pools share one budget.
+     Vibe uses --accent, not --accent-2: accent-2 measured 3.32:1 on white, which
+     fails for 9.5px text, while accent is 5.93:1. */
+  .rx-pool{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);
+    font-size:9.5px;line-height:12px;letter-spacing:.04em;text-transform:uppercase;
+    padding:1px 6px;border-radius:4px;border:1px solid var(--hair-2);color:var(--txt-2)}
+  .rx-pool::before{content:"";width:5px;height:5px;border-radius:1px;background:var(--txt-3)}
+  .rx-pool.vibe{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent);
+    background:color-mix(in srgb,var(--accent) 9%,transparent)}
+  .rx-pool.vibe::before{background:var(--accent)}
+  .rx-pool.api{color:var(--txt-2)}
+  .rx-pool.api::before{background:var(--txt-3)}
+  /* unattributed means it will fall to the $15 pool by default — worth flagging */
+  .rx-pool.api.un{border-style:dashed;color:var(--txt-3)}
+
   /* ---------------- ledger ---------------- */
   .ledger{display:flex;flex-direction:column}
   .ledger .row{display:flex;align-items:center;gap:12px;height:32px;
@@ -805,6 +821,7 @@
       </div>
 
       <div class="rx-stats">
+        <div class="rx-stat"><span class="k">Pool</span><span class="v" id="rx-pool">—</span></div>
         <div class="rx-stat"><span class="k">Dalam proses</span><span class="v" id="rx-inflight">—</span></div>
         <div class="rx-stat"><span class="k">60 detik</span><span class="v" id="rx-rate">—</span></div>
         <div class="rx-stat"><span class="k">p50</span><span class="v" id="rx-p50">—</span></div>
@@ -815,11 +832,11 @@
       <div class="rx-wrap scroll">
         <table class="rx-tbl">
           <thead><tr>
-            <th>Jam</th><th>Klien</th><th>Model</th><th>Jalur</th>
+            <th>Jam</th><th>Klien</th><th>Model</th><th>Pool</th><th>Jalur</th>
             <th class="num">ms</th><th class="num">in</th><th class="num">out</th><th>Status</th>
           </tr></thead>
           <tbody id="rx-body">
-            <tr><td colspan="8" class="muted">memuat</td></tr>
+            <tr><td colspan="9" class="muted">memuat</td></tr>
           </tbody>
         </table>
       </div>
@@ -1582,6 +1599,18 @@ function rxRow(r){
   modelCell.title = r.model || "";
   tr.append(modelCell);
 
+  /* pool: the field the gateway actually sent to Mistral (metadata.call_source),
+     so this is what the quota will move, not a guess from the key name */
+  const poolCell = el("td");
+  const pool = r.pool === "vibe" ? "vibe" : "api";
+  const badge = el("span", "rx-pool " + pool + (r.attributed ? "" : " un"));
+  badge.textContent = pool;
+  badge.title = r.attributed
+    ? "metadata.call_source=vibe_code — masuk kuota Vibe ($150)"
+    : "tanpa atribusi — jatuh ke kuota API ($15)";
+  poolCell.append(badge);
+  tr.append(poolCell);
+
   tr.append(el("td", "mono", (r.stream ? "stream" : "json") + (r.attempts > 1 ? " ×" + r.attempts : "")));
 
   /* an in-flight row shows how long it has been going, which updates each poll;
@@ -1601,11 +1630,11 @@ function rxRow(r){
 
   const st = rxStatus[r.status] || {cls: "ok", txt: r.status};
   const cell = el("td");
-  const badge = el("span", "rx-st " + st.cls);
-  badge.append(el("span", "d"));
-  badge.append(document.createTextNode(st.txt));
-  if (r.error) badge.title = r.error;
-  cell.append(badge);
+  const stBadge = el("span", "rx-st " + st.cls);
+  stBadge.append(el("span", "d"));
+  stBadge.append(document.createTextNode(st.txt));
+  if (r.error) stBadge.title = r.error;
+  cell.append(stBadge);
   tr.append(cell);
   return tr;
 }
@@ -1617,6 +1646,28 @@ function renderRequests(d){
 
   /* summary first: the numbers matter more than the rows */
   const s = d.summary || {};
+
+  /* per-pool split, because $150 and $15 are not interchangeable */
+  const pools = s.by_pool || {};
+  const vibeN = (pools.vibe || {}).requests || 0;
+  const apiN = (pools.api || {}).requests || 0;
+  const totalN = vibeN + apiN;
+  const poolCellEl = $("#rx-pool");
+  poolCellEl.replaceChildren();
+  if (totalN){
+    const vb = el("span", null, "v " + vibeN);
+    vb.style.color = "var(--accent-2)";
+    poolCellEl.append(vb);
+    poolCellEl.append(el("span", "sep", "/"));
+    const ab = el("span", null, "a " + apiN);
+    ab.style.color = apiN > vibeN ? "var(--bad)" : "var(--txt-2)";
+    poolCellEl.append(ab);
+    poolCellEl.title = "vibe " + vibeN + " request, api " + apiN + " request (dari "
+      + totalN + " terakhir)";
+  } else {
+    poolCellEl.textContent = "—";
+  }
+
   $("#rx-inflight").textContent = d.inflight ?? "—";
   $("#rx-rate").textContent = (s.last_60s ?? "—") + (s.last_60s != null ? "/mnt" : "");
   $("#rx-p50").textContent = s.p50_ms != null ? num(s.p50_ms) + " ms" : "—";
@@ -1635,7 +1686,7 @@ function renderRequests(d){
   if (!rows.length){
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 9;
     td.className = "muted";
     td.textContent = "belum ada request masuk";
     tr.append(td);

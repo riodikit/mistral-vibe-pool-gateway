@@ -85,7 +85,8 @@ REQUEST_T0 = time.monotonic()
 REQUEST_STALE_S = 180
 
 
-def request_open(method: str, path: str, model: str, stream: bool, client: str) -> dict:
+def request_open(method: str, path: str, model: str, stream: bool, client: str,
+                 pool: str = "api", attributed: bool = False) -> dict:
     """Register an in-flight request; returns the entry the caller later closes."""
     entry = {
         "id": next(REQUEST_SEQ),
@@ -96,6 +97,8 @@ def request_open(method: str, path: str, model: str, stream: bool, client: str) 
         "model": model or "unknown",
         "stream": bool(stream),
         "client": client,
+        "pool": pool,
+        "attributed": bool(attributed),
         "key": None,
         "status": "jalan",
         "attempts": 0,
@@ -303,6 +306,29 @@ def trim_images(messages, limit: int = IMAGE_LIMIT) -> bool:
                 kept.append(part)
         message["content"] = kept
     return True
+
+
+def pool_for(chat_request: dict) -> tuple[str, bool]:
+    """Which budget pool this request is asking Mistral to bill.
+
+    The pool is not guessed from the key name: `metadata.call_source` is what moves
+    a request between the $150 Vibe budget and the $15 API budget, verified by A/B
+    probe (attribution off moved API +0.002875% and Vibe +0.000000%, on moved the
+    opposite way). So the pool follows that field, and reading it back out of the
+    payload is exact — it is the same value Mistral will act on.
+
+    Returns (pool, attributed). "diminta" semantics: this is what the gateway sent,
+    and the quota delta is what confirms Mistral honoured it.
+    """
+    metadata = chat_request.get("metadata")
+    call_source = metadata.get("call_source") if isinstance(metadata, dict) else None
+    if call_source == "vibe_code":
+        return "vibe", True
+    if call_source:
+        # Something else claimed attribution; it will land wherever Mistral routes
+        # that value, which the gateway does not control.
+        return "api", False
+    return "api", False
 
 
 def apply_attribution(chat_request: dict) -> bool:
@@ -927,6 +953,17 @@ class Handler(BaseHTTPRequestHandler):
             done = [e for e in entries if e["status"] != "jalan"]
             recent_ms = [e["ms"] for e in done if e["ms"] is not None]
             last_min = [e for e in done if e["t"] >= (now - REQUEST_T0) - 60]
+
+            # Split by pool, because the whole point of the gateway is that these
+            # two budgets are not interchangeable: $150 against $15. A single
+            # total would hide which one is being spent.
+            by_pool = {}
+            for e in entries:
+                bucket = by_pool.setdefault(e.get("pool", "api"),
+                                            {"requests": 0, "tokens_in": 0, "tokens_out": 0})
+                bucket["requests"] += 1
+                bucket["tokens_in"] += e.get("prompt_tokens") or 0
+                bucket["tokens_out"] += e.get("completion_tokens") or 0
             # Money is not in this feed on purpose: the gateway has no per-token
             # price, only a quota percentage. Tokens here are what Mistral
             # reported, and cost stays the panel's differencing problem.
@@ -943,6 +980,7 @@ class Handler(BaseHTTPRequestHandler):
                     "p50_ms": sorted(recent_ms)[len(recent_ms) // 2] if recent_ms else None,
                     "tokens_in": sum(e["prompt_tokens"] for e in done),
                     "tokens_out": sum(e["completion_tokens"] for e in done),
+                    "by_pool": by_pool,
                 },
             })
         if route == "/quota":
@@ -1016,6 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
         if apply_attribution(chat_request):
             body = json.dumps(chat_request).encode()
         stream = bool(chat_request.get("stream"))
+        pool, attributed = pool_for(chat_request)
         # Registered here, not inside the proxy: a request that never reaches an
         # upstream account (rejected, malformed) still deserves to appear, and its
         # absence would otherwise look like the gateway dropped the traffic.
@@ -1025,6 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
             str(chat_request.get("model") or "unknown"),
             stream,
             client_label(self),
+            pool,
+            attributed,
         )
         if self.path in RESPONSES_ROUTES:
             # /v1/responses carries its conversation in "input" with a different
