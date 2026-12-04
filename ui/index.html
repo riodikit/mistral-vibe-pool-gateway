@@ -209,21 +209,33 @@
   .capsule{position:relative;height:44px;border-radius:22px;overflow:hidden;isolation:isolate}
   .capsule .lens{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2}
   .capsule .fallback{
-    position:absolute;inset:0;border-radius:22px;background:var(--raise);
-    overflow:hidden;z-index:1;
+    position:absolute;inset:0;border-radius:22px;overflow:hidden;z-index:1;
   }
-  .capsule .fallback > b{display:block;height:100%;border-radius:22px;
+  /* the track is the full ramp; the cover is the part not yet reached, hanging
+     off the right edge. The old shape put the whole gradient inside <b> and set
+     <b>'s width to the percentage, so a 3% reading rendered as a rainbow. */
+  .capsule .fallback > i{position:absolute;inset:0;display:block;border-radius:22px;
+    background:linear-gradient(90deg,
+      var(--ramp-0) 0%, var(--ramp-1) 34%, var(--ramp-2) 56%,
+      var(--ramp-3) 76%, var(--ramp-4) 94%)}
+  .capsule .fallback > b{position:absolute;top:0;right:0;bottom:0;display:block;
+    border-radius:22px;background:repeating-linear-gradient(90deg,
+      var(--raise) 0 3px,var(--field) 3px 4px);
     transition:width 480ms var(--ease)}
-  /* fallback path: the same shared ramp, so no-WebGL2 reads identically */
-  .capsule .fallback > b.vibe,
-  .capsule .fallback > b.api{background:linear-gradient(90deg,
-    var(--ramp-0) 0%, var(--ramp-1) 34%, var(--ramp-2) 56%,
-    var(--ramp-3) 76%, var(--ramp-4) 94%)}
   /* once the shader is live the CSS bar is hidden; kept as the no-WebGL2 path */
   .capsule.gl .fallback{visibility:hidden}
 
   .thresh{position:absolute;top:2px;bottom:2px;width:1px;background:var(--hair-2);z-index:3}
 
+  /* .crit is set by renderState when a pool reaches 85%. The rule was missing, so
+     a drained API pool rendered as a full red bar with no words at all. */
+  .capsule[data-drained="true"]::after{
+    content:"habis";position:absolute;top:50%;right:14px;transform:translateY(-50%);
+    z-index:4;font-family:var(--mono);font-size:11px;line-height:14px;font-weight:500;
+    padding:1px 6px;border-radius:5px;color:var(--txt);
+    background:color-mix(in srgb,var(--bad) 26%,var(--card));
+    border:1px solid color-mix(in srgb,var(--bad) 55%,transparent);
+  }
   .scale-labels{display:flex;justify-content:space-between;margin-top:7px;
     font-family:var(--mono);font-size:10px;line-height:14px;color:var(--txt-3);
     font-variant-numeric:tabular-nums}
@@ -616,7 +628,7 @@
           </div>
           <div class="capsule" id="cap-vibe" data-pct="0">
             <canvas class="lens" id="lens-vibe"></canvas>
-            <div class="fallback"><b class="vibe" id="vibe-bar" style="width:0%"></b></div>
+            <div class="fallback"><i></i><b id="vibe-bar" style="width:100%"></b></div>
           </div>
           <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
         </div>
@@ -632,7 +644,7 @@
           <div class="capsule" id="cap-api" data-pct="0">
             <canvas class="lens" id="lens-api"></canvas>
             <div class="fallback">
-              <b class="api" id="api-bar" style="width:0%"></b>
+              <i></i><b id="api-bar" style="width:100%"></b>
             </div>
             <span class="thresh" style="left:85%"></span>
           </div>
@@ -793,7 +805,7 @@
       </div>
 
       <div class="row-btns" style="margin-bottom:12px">
-        <input type="text" id="i-filter" placeholder="Cari" style="max-width:240px">
+        <input type="text" id="i-filter" placeholder="Cari" aria-label="Cari model" style="max-width:240px">
       </div>
 
       <div class="tbl-wrap scroll">
@@ -1377,7 +1389,7 @@ function renderState(s) {
     $("#s-vibe-sub").textContent = "dari $" + vibe.initial_budget.toFixed(0) + " · " + p.toFixed(2) + "%";
     $("#vibe-pct").textContent = pct(p);
     $("#vibe-amt").textContent = usd(p * vibe.initial_budget / 100) + " dari $" + vibe.initial_budget.toFixed(0);
-    $("#vibe-bar").style.width = Math.min(100, p) + "%";
+    $("#vibe-bar").style.width = (100 - Math.min(100, p)) + "%";
     if (lenses.vibe) lenses.vibe.set(p);
   }
   if (ap) {
@@ -1387,8 +1399,8 @@ function renderState(s) {
     $("#api-pct").textContent = pct(p);
     $("#api-amt").textContent = usd(p * ap.initial_budget / 100) + " dari $" + ap.initial_budget.toFixed(0);
     const bar = $("#api-bar");
-    bar.style.width = Math.min(100, p) + "%";
-    bar.className = "api" + (p >= 85 ? " crit" : "");
+    bar.style.width = (100 - Math.min(100, p)) + "%";
+    document.getElementById("cap-api").dataset.drained = p >= 100 ? "true" : "false";
     if (lenses.api) lenses.api.set(p);
   }
 
@@ -1396,7 +1408,8 @@ function renderState(s) {
     const d = new Date(vibe.reset_at);
     $("#reset-at").textContent = "reset " + d.toLocaleDateString("id-ID",
       {day: "numeric", month: "short", year: "numeric"});
-    $("#period-range").textContent = d.toLocaleDateString("id-ID", {month: "long", year: "numeric"});
+    const start = new Date(d); start.setMonth(start.getMonth() - 1);
+    $("#period-range").textContent = start.toLocaleDateString("id-ID", {month: "long", year: "numeric"});
   }
 
   const t = s.usage?.totals || {};
@@ -1477,15 +1490,21 @@ function renderHistory(s){
   const monthApi = api ? (api.usage_percentage / 100) * api.initial_budget : null;
   const monthTotal = (monthVibe || 0) + (monthApi || 0);
 
-  if (monthTotal > 0){
-    /* month-to-date is exact: it comes straight from the quota percentage, no
-       differencing involved, so it is the number worth showing largest. */
+  /* The selector above the card is named for a range, so the largest figure has
+     to answer for that range. Month-to-date used to take that spot regardless of
+     the selection, which made the control look broken. Both are shown: the range
+     cost first, month-to-date beneath it. */
+  if (t.costDays){
+    $("#t-cost").textContent = money(cost);
+    $("#t-cost-sub").textContent = "rentang ini · " + t.costDays + " hari terukur"
+      + (monthTotal > 0 ? " · bulan ini " + money(monthTotal) : "");
+  } else if (monthTotal > 0){
     $("#t-cost").textContent = money(monthTotal);
     $("#t-cost-sub").textContent = "bulan ini · vibe " + money(monthVibe || 0)
       + " + api " + money(monthApi || 0);
   } else {
-    $("#t-cost").textContent = t.costDays ? money(cost) : "—";
-    $("#t-cost-sub").textContent = t.costDays ? "rentang ini" : "belum ada data";
+    $("#t-cost").textContent = "—";
+    $("#t-cost-sub").textContent = "belum ada data";
   }
 
   const span = s.usage?.span || {};
@@ -1798,12 +1817,35 @@ function renderModels(list) {
   drawSpectrum(list);
 }
 
+/* The model list is fetched once per loadAll and reused by the filter. Typing
+   used to fire a fetch per keystroke AND rebuild the <select>, which reset the
+   model chosen for the attribution test while you were looking at it. */
+let MODEL_CACHE = [];
+
 async function loadAll() {
-  const s = await api("/api/state");
-  if (s.error) return;
-  renderState(s);
-  const m = await api("/api/models");
-  if (m.models) renderModels(m.models);
+  try {
+    const s = await api("/api/state");
+    if (s.error) { setLoadFailed(s.error); return; }
+    setLoadFailed(null);
+    renderState(s);
+    const m = await api("/api/models");
+    if (m.models) { MODEL_CACHE = m.models; renderModels(m.models); }
+  } catch (err) {
+    /* a stale dashboard that silently keeps old numbers is worse than one that
+       says it could not refresh */
+    setLoadFailed(err && err.message ? err.message : String(err));
+  }
+}
+
+function setLoadFailed(message){
+  const pill = $("#period-range");
+  if (!pill) return;
+  if (message){
+    pill.textContent = "gagal memuat · " + message;
+    pill.style.color = "var(--bad)";
+  } else {
+    pill.style.color = "";
+  }
 }
 
 async function serviceAction(action, btn) {
@@ -1952,9 +1994,8 @@ document.addEventListener("click", async e => {
   }
 });
 
-$("#i-filter").addEventListener("input", async () => {
-  const m = await api("/api/models");
-  if (m.models) renderModels(m.models);
+$("#i-filter").addEventListener("input", () => {
+  if (MODEL_CACHE.length) renderModels(MODEL_CACHE);
 });
 
 $("#sw-attr").addEventListener("keydown", e => {
