@@ -25,6 +25,7 @@ import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HOME = Path.home()
 GATEWAY_DIR = Path(os.environ.get("GATEWAY_DIR", HOME / "mistral-gateway"))
@@ -417,7 +418,10 @@ def api_requests(limit: int = 80) -> dict:
     billing API) while this one is a memory read, so the panel can poll this every
     couple of seconds without hammering Mistral.
     """
-    ok, data = gw_get(f"/requests?limit={int(limit)}")
+    # The feed is an in-memory list; an unbounded limit would copy the whole thing
+    # on every poll for anyone who typed a big number into the query string.
+    limit = max(1, min(int(limit), 500))
+    ok, data = gw_get(f"/requests?limit={limit}")
     if not ok:
         # A raw exception class name ("URLError") tells the reader nothing and
         # looks like a panel bug. This is the one case worth naming plainly:
@@ -456,10 +460,19 @@ def api_config(payload: dict) -> dict:
 
 
 def api_rotate_key() -> dict:
+    """Generate a new GATEWAY_KEY and hand it back **once**.
+
+    The first version returned mask(new_key), which threw away the only value a
+    client could ever install: every consumer had to be re-keyed blind, and the
+    key was unrecoverable without reading gateway.env by hand. Rotation is
+    useless unless the new key reaches the person rotating it, so this returns
+    the raw value. It is a one-shot response to a loopback-only POST — the key is
+    never stored in the page, never logged, and /api/state keeps masking it.
+    """
     new_key = "sk-gw-" + secrets.token_hex(12)
     write_env({"GATEWAY_KEY": new_key})
-    return {"rotated": True, "gateway_key": mask(new_key),
-            "note": "clients must be updated; the panel keeps working because it reads gateway.env"}
+    return {"rotated": True, "gateway_key": new_key,
+            "note": "simpan sekarang: kunci ini tidak ditampilkan lagi. Semua klien perlu diperbarui."}
 
 
 # --------------------------------------------------------------------- routing
@@ -467,22 +480,124 @@ def api_rotate_key() -> dict:
 ROUTES_GET = {"/api/state": api_state, "/api/models": api_models}
 ROUTES_POST = {"config": api_config, "test": api_test}
 
+# The React front end lives beside the classic one. / stays index.html so the
+# classic panel keeps working byte for byte; /app is an additive branch that can
+# be removed without touching anything else.
+APP_DIST = Path(__file__).with_name("app") / "dist"
+FONT_DIR = Path(__file__).with_name("fonts")
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+    ".map": "application/json",
+    ".woff2": "font/woff2",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+}
+
+LOOPBACK_BINDS = {"127.0.0.1", "localhost", "::1"}
+LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
+
+# safe file name: no separators, no leading dot, no traversal
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _hostname(host_header: str) -> str:
+    """Strip a port from a Host header, including the [::1]:8789 form."""
+    h = (host_header or "").strip()
+    if h.startswith("["):
+        end = h.find("]")
+        return (h[1:end] if end != -1 else h).lower()
+    if ":" in h:
+        return h.rsplit(":", 1)[0].lower()
+    return h.lower()
+
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "pool-panel/1.0"
+    server_version = "pool-panel/1.1"
 
     def log_message(self, fmt, *args):  # quieter than default; keep a one-liner
         print(f"  {self.address_string()} {fmt % args}", flush=True)
 
-    def _send(self, code: int, body: bytes, ctype: str):
+    # ------------------------------------------------------------ transport guards
+
+    def _origin_ok(self) -> bool:
+        """Refuse a browser request that did not come from this panel.
+
+        The panel can restart services and rewrite config. Without this check any
+        page the user happens to have open could POST a bare form at loopback and
+        drive it — no CORS preflight involved, because a form POST is a "simple
+        request". Two independent signals are checked:
+
+          * Sec-Fetch-Site: the browser's own classification, which a page cannot
+            forge from JavaScript;
+          * Origin: compared against the Host actually addressed.
+
+        A missing Origin is allowed: curl and the systemd probe send none, and a
+        non-browser client is not the threat this targets.
+        """
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site == "cross-site":
+            return False
+
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        if origin == "null":
+            return False
+        try:
+            parts = urlsplit(origin)
+        except ValueError:
+            return False
+        origin_host = (parts.hostname or "").lower()
+        if not origin_host:
+            return False
+
+        request_host = _hostname(self.headers.get("Host", ""))
+        allowed = {request_host} if request_host else set()
+        if UI_BIND in LOOPBACK_BINDS:
+            # only the loopback names can address a loopback bind anyway
+            allowed |= LOOPBACK_NAMES
+            if origin_host not in LOOPBACK_NAMES:
+                return False
+        return origin_host in allowed
+
+    def _host_ok(self) -> bool:
+        """Refuse DNS rebinding while bound to loopback.
+
+        A rebinding attack points a public name at 127.0.0.1; the browser then
+        sends that public name in Host. When the operator deliberately binds
+        wider (UI_BIND=0.0.0.0) there is no name to pin, so the check is skipped.
+        """
+        if UI_BIND not in LOOPBACK_BINDS:
+            return True
+        host = _hostname(self.headers.get("Host", ""))
+        return host in LOOPBACK_NAMES
+
+    # ---------------------------------------------------------------- responses
+
+    def _send(self, code: int, body: bytes, ctype: str,
+              cache: str = "no-store", extra: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
-        # no external resources are used by the page; forbid them outright
+        # No external resources are used by either page; forbid them outright.
+        # font-src is separate from default-src, and a browser will not load a
+        # self-hosted woff2 without it.
         self.send_header("Content-Security-Policy",
-                         "default-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
+                         "default-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                         "connect-src 'self'; font-src 'self'; object-src 'none'; "
+                         "base-uri 'none'; frame-ancestors 'none'")
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -490,17 +605,61 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200):
         self._send(code, json.dumps(obj).encode(), "application/json")
 
+    def _file(self, path: Path, cache: str = "no-store") -> bool:
+        """Serve one file from disk, or send 404. Returns whether it was sent."""
+        try:
+            body = path.read_bytes()
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            return False
+        ctype = CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        self._send(200, body, ctype, cache=cache)
+        return True
+
+    # -------------------------------------------------------------------- GET
+
     def do_HEAD(self):
         self.do_GET()
 
     def do_GET(self):
         path = self.path.split("?")[0]
+
+        if not self._host_ok():
+            return self._json({"error": "host not allowed"}, 403)
+        if not self._origin_ok():
+            return self._json({"error": "cross-origin request refused"}, 403)
+
         if path in ("/", "/index.html"):
-            try:
-                self._send(200, HTML_FILE.read_bytes(), "text/html; charset=utf-8")
-            except FileNotFoundError:
+            if not self._file(HTML_FILE):
                 self._send(500, b"index.html missing", "text/plain")
             return
+
+        # ---- React app (additive; removing this branch restores the old panel)
+        if path in ("/app", "/app/"):
+            if not self._file(APP_DIST / "index.html"):
+                self._json({"error": "ui/app/dist missing — run `npm run build` in ui/app"}, 503)
+            return
+
+        if path.startswith("/app/"):
+            name = path[len("/app/"):]
+            # assets/xxx only, and only plain names: no ../, no absolute paths
+            if name.startswith("assets/"):
+                leaf = name[len("assets/"):]
+                if SAFE_NAME.match(leaf) and "/" not in leaf:
+                    if self._file(APP_DIST / "assets" / leaf, cache="public, max-age=31536000, immutable"):
+                        return
+            if SAFE_NAME.match(name) and "/" not in name:
+                if self._file(APP_DIST / name):
+                    return
+            return self._json({"error": f"unknown asset {path}"}, 404)
+
+        # ---- self-hosted fonts (whitelisted names only)
+        if path.startswith("/fonts/"):
+            leaf = path[len("/fonts/"):]
+            if SAFE_NAME.match(leaf) and leaf.endswith(".woff2"):
+                if self._file(FONT_DIR / leaf, cache="public, max-age=31536000, immutable"):
+                    return
+            return self._json({"error": f"unknown font {path}"}, 404)
+
         if path == "/api/state":
             return self._json(api_state())
         if path == "/api/models":
@@ -516,13 +675,34 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(204, b"", "image/x-icon")
         self._json({"error": f"unknown route {path}"}, 404)
 
+    # ------------------------------------------------------------------- POST
+
     def do_POST(self):
         path = self.path.split("?")[0]
+
+        if not self._host_ok():
+            return self._json({"error": "host not allowed"}, 403)
+        if not self._origin_ok():
+            return self._json({"error": "cross-origin request refused"}, 403)
+
+        # A form-encoded POST is a "simple request": no preflight, no CORS. That
+        # is the whole CSRF vector, so a JSON content type is required — a page
+        # cannot send application/json cross-origin without a preflight this
+        # server never answers.
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return self._json({"error": "Content-Type must be application/json"}, 415)
+
         length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return self._json({"error": "empty body"}, 400)
+        raw = self.rfile.read(length)
         try:
-            payload = json.loads(self.rfile.read(length) or b"{}")
+            payload = json.loads(raw)
         except json.JSONDecodeError:
             return self._json({"error": "invalid JSON"}, 400)
+        if not isinstance(payload, dict):
+            return self._json({"error": "body must be a JSON object"}, 400)
 
         if path.startswith("/api/service/"):
             action = path.rsplit("/", 1)[-1]
@@ -535,6 +715,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/key/rotate":
             return self._json(api_rotate_key())
         self._json({"error": f"unknown route {path}"}, 404)
+
 
 
 def main():
