@@ -1,188 +1,259 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pool Panel</title>
 <style>
   :root{
-    /* graphite ramp, barely cool — instrument housing */
-    --deep:#0f0f10;
-    --bg:#141415;
-    --card:#19191b;
-    --raise:#232325;
-    --hair:rgba(237,237,237,.08);
-    --hair-2:rgba(237,237,237,.14);
+    --bg:#131315;
+    --card:#1a1a1d;
+    --raise:#242428;
+    --rail:#0e0e10;
+    --field:#131315;
     --txt:#ededed;
-    --txt-2:#a1a1a6;
-    --txt-3:#85858b;
-    /* brass — the single accent, from the ledger world */
-    --accent:#c8a24a;
-    --accent-ink:#1a1611;
+    --txt-2:#a0a0a8;
+    --txt-3:#888892;
+    --hair:rgba(237,237,237,.09);
+    --hair-2:rgba(237,237,237,.16);
+    --accent:#c8923f;
+    --accent-2:#e8b96a;
+    --accent-ink:#16110a;
     --ok:#4cc38a;
     --bad:#e5484d;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.35);
+    --shadow-rail:0 1px 2px rgba(0,0,0,.5), 0 18px 44px rgba(0,0,0,.45);
     --sans:Inter,"Segoe UI",system-ui,sans-serif;
     --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
     --ease:cubic-bezier(.22,1,.36,1);
+    --r-card:18px;
+    --r-inner:10px;
   }
+
+  /* light mode — warm paper, pure white cards, dark rail stays dark */
+  html[data-theme="light"]{
+    --bg:#f2f0e9;
+    --card:#ffffff;
+    --raise:#f2f2f7;
+    --field:#f2f2f7;
+    --txt:#1a1a1a;
+    --txt-2:#5c5a55;
+    --txt-3:#6f6c64;
+    --hair:rgba(26,26,26,.09);
+    --hair-2:rgba(26,26,26,.16);
+    --accent:#8f5717;
+    --accent-2:#c77b3c;
+    --accent-ink:#fffaf2;
+    --ok:#2e7d32;
+    --bad:#c0392b;
+    --shadow:0 1px 2px rgba(26,26,26,.04), 0 12px 32px rgba(26,26,26,.07);
+    --shadow-rail:0 1px 2px rgba(26,26,26,.10), 0 14px 36px rgba(26,26,26,.16);
+  }
+
   *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  /* the OS scrollbar is the one light-grey object on this page */
+  *{scrollbar-width:thin;scrollbar-color:var(--hair-2) transparent}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--hair-2);border-radius:5px;
+    border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--txt-3);background-clip:content-box}
   body{
     background:var(--bg);color:var(--txt);
     font-family:var(--sans);font-size:14px;line-height:20px;
     -webkit-font-smoothing:antialiased;
-    display:grid;grid-template-columns:260px 1fr;min-height:100vh;
+    transition:background-color 180ms var(--ease),color 180ms var(--ease);
   }
 
-  /* ---------------- sidebar ---------------- */
-  aside{
-    background:var(--deep);border-right:1px solid var(--hair);
-    padding:20px 16px;display:flex;flex-direction:column;gap:32px;
-    position:sticky;top:0;height:100vh;
+  /* ---------------- floating rail ---------------- */
+  .rail{
+    position:fixed;left:16px;top:16px;bottom:16px;width:68px;
+    background:var(--rail);border:1px solid rgba(237,237,237,.07);
+    border-radius:18px;box-shadow:var(--shadow-rail);
+    display:flex;flex-direction:column;align-items:center;
+    padding:14px 0;gap:8px;z-index:40;
   }
-  .brand{display:flex;align-items:center;gap:10px;padding:0 8px}
-  .brand .mark{
-    width:24px;height:24px;border-radius:6px;background:var(--raise);
-    border:1px solid var(--hair-2);display:grid;place-items:center;
-    font-family:var(--mono);font-size:11px;font-weight:500;color:var(--accent);
+  .rail .mark{
+    width:36px;height:36px;border-radius:11px;display:grid;place-items:center;
+    background:rgba(237,237,237,.06);border:1px solid rgba(237,237,237,.09);
+    font-family:var(--mono);font-size:12px;font-weight:500;color:var(--accent-2);
+    margin-bottom:8px;flex:0 0 36px;
   }
-  .brand .name{font-size:15px;font-weight:500;letter-spacing:-.01em}
-
-  .nav{display:flex;flex-direction:column;gap:2px}
-  .nav .label{font-size:12px;color:var(--txt-3);padding:0 8px;margin-bottom:8px}
-  .nav button{
-    all:unset;display:flex;align-items:center;gap:10px;
-    height:34px;padding:0 8px;border-radius:8px;cursor:pointer;
-    color:var(--txt-2);font-size:14px;
+  .rail-nav{display:flex;flex-direction:column;gap:4px;width:100%;align-items:center}
+  .rail button{
+    all:unset;width:40px;height:40px;border-radius:12px;
+    display:grid;place-items:center;cursor:pointer;color:#8b8b94;
+    position:relative;
     transition:background-color 140ms var(--ease),color 140ms var(--ease);
   }
-  .nav button:hover{background:var(--raise);color:var(--txt)}
-  .nav button[aria-current="true"]{
-    background:var(--raise);color:var(--txt);
+  .rail button svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.6;fill:none;
+    stroke-linecap:round;stroke-linejoin:round}
+  .rail button:hover{background:rgba(237,237,237,.08);color:#ededed}
+  .rail button[aria-current="true"]{
+    background:rgba(237,237,237,.13);color:#fff;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.10);
   }
-  .nav button svg{width:16px;height:16px;flex:0 0 16px;stroke:currentColor;stroke-width:1.5;fill:none}
-  .nav button[aria-current="true"] svg{color:var(--accent)}
-  .nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-
-  .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:12px;padding:0 8px}
-  .status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt-2)}
-  .status .dot{width:6px;height:6px;border-radius:50%;background:var(--txt-3);flex:0 0 6px}
-  .status .dot.on{background:var(--ok)}
-  .status .dot.off{background:var(--bad)}
-  .side-foot .base{font-size:11px;color:var(--txt-3);font-family:var(--mono);word-break:break-all}
-
-  /* ---------------- main ---------------- */
-  main{padding:0 0 64px;min-width:0}
-  .page-head{
-    height:56px;display:flex;align-items:center;gap:16px;
-    padding:0 28px;border-bottom:1px solid var(--hair);
-    position:sticky;top:0;background:var(--bg);z-index:5;
+  .rail button[aria-current="true"]::before{
+    content:"";position:absolute;left:-9px;top:13px;bottom:13px;width:2px;
+    border-radius:1px;background:var(--accent);
   }
-  .page-head h1{font-size:15px;font-weight:500;letter-spacing:-.01em}
-  .page-head .period{font-size:13px;color:var(--txt-3);font-family:var(--mono)}
-  .page-head .spacer{flex:1}
+  .rail button:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+  /* tooltip */
+  .rail button::after{
+    content:attr(data-label);position:absolute;left:52px;top:50%;
+    transform:translateY(-50%) translateX(-4px);
+    background:#1c1c1f;color:#ededed;border:1px solid rgba(237,237,237,.12);
+    font-size:12px;line-height:16px;padding:5px 9px;border-radius:7px;
+    white-space:nowrap;opacity:0;pointer-events:none;
+    transition:opacity 120ms var(--ease),transform 120ms var(--ease);
+    box-shadow:0 8px 20px rgba(0,0,0,.4);z-index:50;
+  }
+  .rail button:hover::after,.rail button:focus-visible::after{
+    opacity:1;transform:translateY(-50%) translateX(0);
+  }
+  .rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center;width:100%}
+  .rail .status{
+    width:34px;display:flex;flex-direction:column;align-items:center;gap:3px;
+    cursor:default;
+  }
+  .rail .status .dot{width:7px;height:7px;border-radius:50%;background:#4a4a52;display:block}
+  .rail .status .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(76,195,138,.45)}
+  .rail .status .dot.off{background:var(--bad)}
+  .rail .status .cap{font-size:8px;line-height:9px;letter-spacing:.04em;
+    color:#6f6f78;font-family:var(--mono);text-transform:uppercase}
+  .rail .status-btn{width:32px;height:32px;border-radius:9px}
 
-  .content{padding:24px 28px 0;max-width:1440px;display:flex;flex-direction:column;gap:16px}
+  /* ---------------- shell ---------------- */
+  .shell{margin-left:100px;padding:16px 24px 64px 0;max-width:1500px}
+  .page-head{
+    display:flex;align-items:center;gap:14px;height:48px;margin-bottom:20px;
+  }
+  .page-head h1{font-size:15px;line-height:20px;font-weight:500;letter-spacing:-.01em}
+  .page-head .period{font-size:12px;line-height:16px;color:var(--txt-3);font-family:var(--mono)}
+  .page-head .spacer{flex:1}
+  .head-btn{height:30px}
+
+  .content{display:flex;flex-direction:column;gap:16px}
   section{animation:rise 320ms var(--ease) both}
   section:nth-child(2){animation-delay:40ms}
   section:nth-child(3){animation-delay:80ms}
   section:nth-child(4){animation-delay:120ms}
   @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-  /* HIG: motion must stay optional — reduce to a cross-fade, never drop the feedback */
+
   @media(prefers-reduced-motion:reduce){
     section{animation:none}
-    *{transition-duration:0.01ms!important}
+    *{transition-duration:0.01ms!important;animation-duration:0.01ms!important}
   }
-  /* HIG: colours must hold up with Increase Contrast on */
   @media(prefers-contrast:more){
-    :root{--hair:rgba(237,237,237,.18);--hair-2:rgba(237,237,237,.30);
-      --txt-2:#c9c9cf;--txt-3:#a8a8b0}
+    html[data-theme="dark"]{
+      --hair:rgba(237,237,237,.20);--hair-2:rgba(237,237,237,.34);
+      --txt-2:#c9c9cf;--txt-3:#a8a8b0;
+    }
+    html[data-theme="light"]{
+      --hair:rgba(26,26,26,.22);--hair-2:rgba(26,26,26,.36);
+      --txt-2:#3a3833;--txt-3:#5c5a55;
+    }
   }
 
   /* ---------------- cards ---------------- */
-  .card{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:20px}
+  .card{
+    background:var(--card);border:1px solid var(--hair);
+    border-radius:var(--r-card);padding:20px;box-shadow:var(--shadow);
+    transition:background-color 180ms var(--ease),border-color 180ms var(--ease);
+  }
   .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
   .card-head h2{font-size:13px;line-height:16px;font-weight:500;color:var(--txt-2)}
-  .card-head .meta{font-size:12px;color:var(--txt-3);font-family:var(--mono)}
+  .card-head .meta{font-size:11px;line-height:16px;color:var(--txt-3);font-family:var(--mono)}
 
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
-  .stat{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:16px 20px}
-  .stat .k{font-size:12px;color:var(--txt-3);margin-bottom:8px}
-  .stat .v{font-size:28px;line-height:1;font-weight:500;letter-spacing:-.02em;
-    font-family:var(--mono);font-variant-numeric:tabular-nums}
-  .stat .sub{font-size:12px;color:var(--txt-3);margin-top:8px;font-family:var(--mono)}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .stat{
+    background:var(--card);border:1px solid var(--hair);border-radius:var(--r-card);
+    padding:16px 18px;box-shadow:var(--shadow);
+  }
+  .stat .k{font-size:11px;line-height:14px;color:var(--txt-3);letter-spacing:.02em}
+  .stat .v{font-size:26px;line-height:30px;font-weight:500;letter-spacing:-.02em;
+    font-family:var(--mono);font-variant-numeric:tabular-nums;margin-top:8px}
+  .stat .sub{font-size:11px;line-height:15px;color:var(--txt-3);margin-top:6px;font-family:var(--mono)}
+  .stat .sub b{font-weight:500;color:var(--txt-2)}
 
-  /* ---------------- gauges: the moment ---------------- */
-  .split{display:grid;grid-template-columns:1.9fr 1fr;gap:16px;align-items:start}
-  .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
-  /* config row: the form needs the wider column, the test card the narrow one */
-  .split-cfg{display:grid;grid-template-columns:1.45fr 1fr;gap:16px;align-items:start}
-  .split-cfg > .stack{order:1}
-  .split-cfg > section{order:2}
-  @media(max-width:1100px){.split-cfg{grid-template-columns:1fr}}
-  .gauge + .gauge{margin-top:20px;padding-top:20px;border-top:1px solid var(--hair)}
-  .gauge-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-  .gauge-name{font-size:14px;font-weight:500}
-  .gauge-name .tag{font-size:12px;font-weight:400;color:var(--txt-3);margin-left:8px;font-family:var(--mono)}
+  /* ---------------- gauge: the moment ---------------- */
+  .split{display:grid;grid-template-columns:1.85fr 1fr;gap:14px;align-items:start}
+  .split-cfg{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;align-items:start}
+  .stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+
+  .gauge{padding:4px 0}
+  .gauge + .gauge{margin-top:18px;padding-top:18px;border-top:1px solid var(--hair)}
+  .gauge-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+  .gauge-name{font-size:13px;line-height:18px;font-weight:500;padding-top:4px}
+  .gauge-name .tag{font-size:11px;font-weight:400;color:var(--txt-3);margin-left:7px;font-family:var(--mono)}
   .gauge-read{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
-  .gauge-read .big{font-size:28px;line-height:1;font-weight:500;letter-spacing:-.02em}
-  .gauge-read .of{font-size:12px;color:var(--txt-3);margin-top:6px}
+  .gauge-read .big{font-size:26px;line-height:28px;font-weight:500;letter-spacing:-.02em}
+  .gauge-read .of{font-size:11px;line-height:15px;color:var(--txt-3);margin-top:3px}
 
-  /* calibrated scale: the signature detail */
-  .scale{margin-top:16px;position:relative}
-  .ticks{display:flex;justify-content:space-between;align-items:flex-end;height:9px;margin-bottom:4px}
-  .ticks i{display:block;width:1px;height:4px;background:var(--hair-2)}
-  .ticks i.major{height:9px;background:rgba(237,237,237,.22)}
-  .track{height:6px;border-radius:3px;background:var(--raise);overflow:hidden;position:relative}
-  .track > b{display:block;height:100%;border-radius:3px;transition:width 420ms var(--ease)}
-  .track > b.vibe{background:var(--accent)}
-  .track > b.api{background:var(--txt-2)}
-  .track > b.api.crit{background:var(--bad)}
-  .thresh{position:absolute;top:-4px;bottom:-4px;width:1px;background:rgba(237,237,237,.3)}
-  .scale-labels{display:flex;justify-content:space-between;margin-top:6px;
-    font-family:var(--mono);font-size:11px;color:var(--txt-3)}
+  /* the glass capsule */
+  .capsule{position:relative;height:34px;border-radius:17px;overflow:hidden;isolation:isolate}
+  .capsule .lens{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2}
+  .capsule .fallback{
+    position:absolute;inset:0;border-radius:17px;background:var(--raise);
+    overflow:hidden;z-index:1;
+  }
+  .capsule .fallback > b{display:block;height:100%;border-radius:17px;
+    transition:width 480ms var(--ease)}
+  .capsule .fallback > b.vibe{background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+  .capsule .fallback > b.api{background:var(--txt-2)}
+  .capsule .fallback > b.api.crit{background:var(--bad)}
+  /* once the shader is live the CSS bar is hidden; kept as the no-WebGL2 path */
+  .capsule.gl .fallback{visibility:hidden}
 
-  /* ranked list, deliberately not a second chart */
+  .thresh{position:absolute;top:2px;bottom:2px;width:1px;background:var(--hair-2);z-index:3}
+
+  .scale-labels{display:flex;justify-content:space-between;margin-top:7px;
+    font-family:var(--mono);font-size:10px;line-height:14px;color:var(--txt-3);
+    font-variant-numeric:tabular-nums}
+
+  /* ---------------- ledger ---------------- */
   .ledger{display:flex;flex-direction:column}
-  .ledger .row{display:flex;align-items:center;gap:12px;height:36px;
-    border-bottom:1px solid var(--hair);font-size:13px}
+  .ledger .row{display:flex;align-items:center;gap:12px;height:32px;
+    border-bottom:1px solid var(--hair);font-size:12px}
   .ledger .row:last-child{border-bottom:0}
-  .ledger .row .lbl{width:48px;font-size:12px;color:var(--txt-3);font-family:var(--mono)}
+  .ledger .row .lbl{width:42px;font-size:11px;color:var(--txt-3);font-family:var(--mono)}
   .ledger .row .bar{flex:1;height:3px;border-radius:2px;background:var(--raise);overflow:hidden}
-  .ledger .row .bar i{display:block;height:100%;background:var(--txt-2);border-radius:2px}
-  .ledger .row .n{width:48px;text-align:right;font-family:var(--mono);
-    font-variant-numeric:tabular-nums;font-size:13px;color:var(--txt)}
+  .ledger .row .bar i{display:block;height:100%;background:var(--accent);border-radius:2px;
+    transition:width 420ms var(--ease)}
+  .ledger .row .n{width:44px;text-align:right;font-family:var(--mono);
+    font-variant-numeric:tabular-nums;font-size:12px}
 
   /* ---------------- form ---------------- */
-  .two{display:grid;grid-template-columns:1fr 1.35fr;gap:16px;align-items:start}
-  .field{margin-bottom:16px}
+  .field{margin-bottom:14px}
   .field:last-of-type{margin-bottom:0}
-  .field label{display:block;font-size:12px;color:var(--txt-3);margin-bottom:6px}
-  .field .hint{font-size:12px;color:var(--txt-3);margin-top:6px;line-height:16px}
+  .field label{display:block;font-size:11px;line-height:14px;color:var(--txt-3);
+    margin-bottom:6px;letter-spacing:.02em}
+  .field .hint{font-size:11px;line-height:15px;color:var(--txt-3);margin-top:6px}
   input[type=text],input[type=number],select{
-    font-family:var(--mono);font-size:13px;width:100%;color:var(--txt);
-    background:var(--bg);border:1px solid var(--hair-2);border-radius:8px;
-    height:36px;padding:0 12px;outline:none;
-    transition:border-color 140ms var(--ease),background-color 140ms var(--ease);
+    font-family:var(--mono);font-size:12px;width:100%;color:var(--txt);
+    background:var(--field);border:1px solid var(--hair-2);border-radius:var(--r-inner);
+    height:34px;padding:0 11px;outline:none;
+    transition:border-color 140ms var(--ease),box-shadow 140ms var(--ease);
   }
   input[type=text]:focus,input[type=number]:focus,select:focus{
-    border-color:var(--accent);background:var(--card);
+    border-color:var(--accent);box-shadow:0 0 0 3px rgba(200,146,63,.16);
   }
   input::placeholder{color:var(--txt-3);font-family:var(--sans)}
   select{appearance:none;padding-right:32px;
-    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2385858b' stroke-width='1.5'><path d='M6 9l6 6 6-6'/></svg>");
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%237e7e88' stroke-width='1.6'><path d='M6 9l6 6 6-6'/></svg>");
     background-repeat:no-repeat;background-position:right 10px center}
 
   .toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;
     padding:12px 0;border-top:1px solid var(--hair)}
-  .toggle .t{font-size:13px;color:var(--txt)}
-  .toggle .d{font-size:12px;color:var(--txt-3);margin-top:2px}
+  .toggle .t{font-size:12px;line-height:16px;color:var(--txt)}
+  .toggle .d{font-size:11px;line-height:15px;color:var(--txt-3);margin-top:2px}
   .sw{position:relative;width:34px;height:20px;border-radius:10px;background:var(--raise);
     border:1px solid var(--hair-2);cursor:pointer;flex:0 0 34px;
-    transition:background-color 140ms var(--ease),border-color 140ms var(--ease)}
+    transition:background-color 160ms var(--ease),border-color 160ms var(--ease)}
   .sw::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;
     border-radius:50%;background:var(--txt-3);
-    transition:transform 140ms var(--ease),background-color 140ms var(--ease)}
+    transition:transform 160ms var(--ease),background-color 160ms var(--ease)}
   .sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
   .sw[aria-checked=true]::after{transform:translateX(14px);background:var(--accent-ink)}
   .sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -190,111 +261,180 @@
   /* ---------------- buttons ---------------- */
   .row-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   button{
-    font-family:var(--sans);font-size:13px;font-weight:500;color:var(--txt);
-    background:var(--raise);border:1px solid var(--hair-2);border-radius:8px;
+    font-family:var(--sans);font-size:12px;font-weight:500;color:var(--txt);
+    background:var(--raise);border:1px solid var(--hair-2);border-radius:9px;
     height:32px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;
     transition:background-color 140ms var(--ease),border-color 140ms var(--ease),
                color 140ms var(--ease),transform 100ms var(--ease);
   }
-  button svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.5;fill:none}
-  button:hover:not(:disabled){background:#2b2b2e;color:#fff}
-  button:active:not(:disabled){transform:scale(.98)}
+  button svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.6;fill:none;
+    stroke-linecap:round;stroke-linejoin:round}
+  button:hover:not(:disabled){border-color:var(--hair-2);color:var(--txt);
+    background:color-mix(in srgb,var(--raise) 70%,var(--txt) 8%)}
+  button:active:not(:disabled){transform:scale(.985)}
   button:disabled{opacity:.4;cursor:not-allowed}
-  button.primary{background:var(--txt);border-color:var(--txt);color:var(--bg)}
-  button.primary:hover:not(:disabled){background:#fff;border-color:#fff;color:var(--bg)}
-  button.danger:hover:not(:disabled){color:var(--bad);border-color:rgba(229,72,77,.35)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  button.primary:hover:not(:disabled){background:var(--accent-2);border-color:var(--accent-2);
+    color:var(--accent-ink)}
+  button.danger:hover:not(:disabled){color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
   button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
   /* ---------------- readout ---------------- */
-  .readout{background:var(--bg);border:1px solid var(--hair);border-radius:8px;
-    padding:12px;font-family:var(--mono);font-size:12px;line-height:20px;
+  .readout{background:var(--field);border:1px solid var(--hair);border-radius:var(--r-inner);
+    padding:11px 12px;font-family:var(--mono);font-size:11px;line-height:18px;
     white-space:pre-wrap;word-break:break-word;color:var(--txt-2);max-height:230px;overflow:auto}
-  .verdict-line{display:flex;align-items:center;gap:8px;font-size:13px;
-    padding:10px 12px;border-radius:8px;background:var(--raise);
-    border:1px solid var(--hair);margin-bottom:12px}
-  .verdict-line .tag{font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:4px;
-    background:var(--bg);color:var(--txt-2);border:1px solid var(--hair-2)}
-  .verdict-line[data-v="vibe"] .tag{color:var(--accent);border-color:rgba(200,162,74,.35)}
+  .verdict-line{display:flex;align-items:center;gap:8px;font-size:12px;
+    padding:10px 12px;border-radius:var(--r-inner);background:var(--raise);
+    border:1px solid var(--hair);margin-bottom:10px}
+  .verdict-line .tag{font-family:var(--mono);font-size:10px;line-height:14px;
+    padding:2px 6px;border-radius:5px;background:var(--card);color:var(--txt-2);
+    border:1px solid var(--hair-2);text-transform:lowercase}
+  .verdict-line[data-v="vibe"] .tag{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
   .verdict-line[data-v="api"] .tag,
-  .verdict-line[data-v="error"] .tag{color:var(--bad);border-color:rgba(229,72,77,.35)}
+  .verdict-line[data-v="error"] .tag{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
 
   /* ---------------- table ---------------- */
-  .tbl-wrap{overflow-x:auto}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th{text-align:left;font-size:12px;font-weight:400;color:var(--txt-3);
-    padding:0 12px 8px;border-bottom:1px solid var(--hair);white-space:nowrap}
+  .tbl-wrap{overflow-x:auto;border-radius:var(--r-inner)}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{text-align:left;font-size:11px;line-height:14px;font-weight:400;color:var(--txt-3);
+    padding:0 12px 8px;border-bottom:1px solid var(--hair);white-space:nowrap;letter-spacing:.02em}
   th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
-  td{padding:0 12px;height:36px;border-bottom:1px solid var(--hair);color:var(--txt-2)}
+  td{padding:0 12px;height:32px;border-bottom:1px solid var(--hair);color:var(--txt-2)}
   td.id{font-family:var(--mono);color:var(--txt)}
   tr:last-child td{border-bottom:0}
-  tr:hover td{background:#1d1d1f}
-  .cap{font-size:12px;color:var(--txt-3)}
-  .scroll{max-height:340px;overflow-y:auto}
+  tbody tr{transition:background-color 120ms var(--ease)}
+  tbody tr:hover td{background:var(--raise)}
+  .cap{font-size:11px;color:var(--txt-3)}
+  .scroll{max-height:330px;overflow-y:auto}
 
-  .muted{color:var(--txt-3);font-size:12px}
+  /* ---------------- context spectrum + pixel loupe ---------------- */
+  .spectrum-wrap{position:relative;margin-bottom:14px}
+  .spectrum-bar{display:flex;align-items:center;gap:10px}
+  .spectrum-bar .lbl{font-size:10px;line-height:14px;color:var(--txt-3);
+    font-family:var(--mono);white-space:nowrap}
+  .spectrum{position:relative;flex:1;height:20px;border-radius:6px;overflow:hidden;
+    border:1px solid var(--hair);cursor:crosshair}
+  .spectrum canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+
+  .loupe{
+    position:absolute;z-index:30;pointer-events:none;opacity:0;
+    transition:opacity 120ms var(--ease);
+    transform:translate(-50%,-100%);
+  }
+  .loupe.on{opacity:1}
+  .loupe .grid{
+    width:133px;height:133px;border-radius:10px;overflow:hidden;
+    border:1px solid var(--hair-2);background:var(--card);
+    box-shadow:0 12px 32px rgba(0,0,0,.4);
+    display:grid;grid-template-columns:repeat(7,19px);grid-template-rows:repeat(7,19px);
+  }
+  .loupe .grid i{display:block;width:19px;height:19px;
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.22)}
+  .loupe .grid i.center{box-shadow:inset 0 0 0 2px var(--card),inset 0 0 0 3px var(--accent)}
+  .loupe .cap-pill{
+    margin:6px auto 0;width:max-content;display:flex;align-items:center;gap:7px;
+    background:var(--card);border:1px solid var(--hair-2);border-radius:999px;
+    padding:4px 10px;box-shadow:0 8px 20px rgba(0,0,0,.3);
+    font-family:var(--mono);font-size:10px;line-height:14px;color:var(--txt-2);
+    white-space:nowrap;
+  }
+  .loupe .cap-pill .sw-chip{width:10px;height:10px;border-radius:3px;
+    box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}
+
+  .muted{color:var(--txt-3);font-size:11px;line-height:16px}
   .hidden{display:none!important}
-  .mt16{margin-top:16px}
-  .sep-top{margin-top:16px;padding-top:16px;border-top:1px solid var(--hair)}
+  .mt14{margin-top:14px}
+  .sep-top{margin-top:14px;padding-top:14px;border-top:1px solid var(--hair)}
+
+  /* ---------------- prism sweep ---------------- */
+  .sweep-layer{position:absolute;inset:0;pointer-events:none;z-index:20;overflow:hidden;
+    border-radius:var(--r-card)}
+  .sweep{
+    position:absolute;top:-10%;bottom:-10%;width:170px;
+    left:-200px;opacity:0;
+    background:
+      repeating-linear-gradient(90deg,
+        rgba(255,255,255,0) 0px,
+        rgba(255,255,255,.16) 2px,
+        rgba(255,255,255,0) 5px,
+        rgba(0,0,0,.14) 7px,
+        rgba(255,255,255,0) 10px);
+    mix-blend-mode:overlay;
+  }
+  .sweep.run{animation:sweep 760ms cubic-bezier(.4,0,.2,1) 1}
+  @keyframes sweep{
+    0%{left:-200px;opacity:0}
+    12%{opacity:1}
+    88%{opacity:1}
+    100%{left:calc(100% + 60px);opacity:0}
+  }
+  /* the moment of refraction: contents go briefly out of register, then snap */
+  .card.refracting .verdict-line,
+  .card.refracting .readout{animation:register 760ms var(--ease) 1}
+  @keyframes register{
+    0%,100%{transform:none;filter:none}
+    38%{transform:translateX(1.2px) scaleX(1.004);filter:blur(.25px)}
+    52%{transform:translateX(-1.1px) scaleX(0.997);filter:blur(.35px)}
+    70%{transform:translateX(.5px);filter:blur(.1px)}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .sweep{display:none!important}
+    .card.refracting .verdict-line,
+    .card.refracting .readout{animation:none!important}
+  }
+  @media(prefers-reduced-transparency:reduce){
+    .sweep{display:none!important}
+  }
 
   /* ---------------- responsive ---------------- */
-  @media(max-width:1100px){
+  @media(max-width:1150px){
     .stats{grid-template-columns:repeat(2,1fr)}
-    .split,.two{grid-template-columns:1fr}
+    .split,.split-cfg{grid-template-columns:1fr}
   }
-  @media(max-width:760px){
-    body{grid-template-columns:1fr}
-    aside{position:static;height:auto;flex-direction:row;align-items:center;gap:16px;
-      padding:12px 16px;border-right:0;border-bottom:1px solid var(--hair);overflow-x:auto}
-    .brand{padding:0}
-    .nav{flex-direction:row;gap:0}
-    .nav .label{display:none}
-    .nav button{height:32px;padding:0 10px;white-space:nowrap}
-    .side-foot{margin:0 0 0 auto;flex-direction:row;align-items:center;gap:12px;padding:0}
-    .side-foot .base{display:none}
-    .content{padding:16px 16px 48px}
-    .page-head{padding:0 16px}
+  @media(max-width:800px){
+    .rail{left:8px;top:8px;bottom:8px;width:56px;padding:10px 0}
+    .rail .mark{width:32px;height:32px;flex:0 0 32px}
+    .rail button{width:36px;height:36px}
+    .rail button::after{display:none}
+    .shell{margin-left:76px;padding-right:14px}
     .stats{grid-template-columns:1fr}
-    .stat .v{font-size:24px}
+    .stat .v{font-size:22px}
   }
 </style>
 </head>
 <body>
 
-<aside>
-  <div class="brand">
-    <div class="mark">M</div>
-    <div class="name">Pool Panel</div>
-  </div>
+<!-- floating icon rail -->
+<aside class="rail" aria-label="Navigasi">
+  <div class="mark" aria-hidden="true">M</div>
 
-  <nav class="nav" aria-label="Bagian">
-    <div class="label">Panel</div>
-    <button data-jump="ringkasan" aria-current="true">
+  <nav class="rail-nav">
+    <button data-jump="ringkasan" data-label="Ringkasan" aria-current="true" aria-label="Ringkasan">
       <svg viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
-      Ringkasan
     </button>
-    <button data-jump="konfigurasi">
-      <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg>
-      Konfigurasi
+    <button data-jump="konfigurasi" data-label="Konfigurasi" aria-label="Konfigurasi">
+      <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-10M12 7V3M20 21v-4M20 13V3"/><path d="M1 14h6M9 7h6M17 13h6"/></svg>
     </button>
-    <button data-jump="model">
+    <button data-jump="model" data-label="Model" aria-label="Model">
       <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg>
-      Model
     </button>
   </nav>
 
-  <div class="side-foot">
-    <div class="status"><span class="dot" id="d-gw"></span><span id="t-gw">gateway</span></div>
-    <div class="status"><span class="dot" id="d-svc"></span><span id="t-svc">service</span></div>
-    <div class="base" id="side-base">—</div>
+  <div class="rail-foot">
+    <button id="b-theme" class="status-btn" data-label="Mode terang / gelap" aria-label="Ganti mode">
+      <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+    <span class="status" title="gateway"><span class="dot" id="d-gw"></span><span class="cap">gw</span></span>
+    <span class="status" title="service"><span class="dot" id="d-svc"></span><span class="cap">svc</span></span>
   </div>
 </aside>
 
-<main>
+<main class="shell">
   <div class="page-head">
     <h1>Ringkasan</h1>
     <span class="period" id="period-range">—</span>
     <div class="spacer"></div>
-    <button id="b-refresh">
+    <button id="b-refresh" class="head-btn">
       <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
       Muat ulang
     </button>
@@ -340,11 +480,11 @@
               <div class="of" id="vibe-amt">—</div>
             </div>
           </div>
-          <div class="scale">
-            <div class="ticks" id="ticks-vibe"></div>
-            <div class="track"><b class="vibe" id="vibe-bar" style="width:0%"></b></div>
-            <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
+          <div class="capsule" id="cap-vibe" data-pct="0">
+            <canvas class="lens" id="lens-vibe"></canvas>
+            <div class="fallback"><b class="vibe" id="vibe-bar" style="width:0%"></b></div>
           </div>
+          <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
         </div>
 
         <div class="gauge">
@@ -355,14 +495,14 @@
               <div class="of" id="api-amt">—</div>
             </div>
           </div>
-          <div class="scale">
-            <div class="ticks" id="ticks-api"></div>
-            <div class="track">
+          <div class="capsule" id="cap-api" data-pct="0">
+            <canvas class="lens" id="lens-api"></canvas>
+            <div class="fallback">
               <b class="api" id="api-bar" style="width:0%"></b>
-              <span class="thresh" style="left:85%"></span>
             </div>
-            <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
+            <span class="thresh" style="left:85%"></span>
           </div>
+          <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
         </div>
       </section>
 
@@ -401,7 +541,7 @@
             <div class="sw" id="sw-attr" role="switch" tabindex="0" aria-checked="true" aria-label="Atribusi ke pool Vibe"></div>
           </div>
 
-          <div class="row-btns mt16">
+          <div class="row-btns mt14">
             <button class="primary" id="b-save">Simpan</button>
             <span class="muted" id="save-hint">perubahan butuh restart</span>
           </div>
@@ -411,7 +551,7 @@
               <svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></svg> Mulai
             </button>
             <button id="b-stop">
-              <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg> Hentikan
+              <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg> Hentikan
             </button>
             <button id="b-restart">
               <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 3v6h6"/></svg> Restart
@@ -421,13 +561,15 @@
         </section>
       </div>
 
-      <section class="card">
+      <section class="card" id="test-card">
+        <div class="sweep-layer" aria-hidden="true"><div class="sweep" id="sweep"></div></div>
+
         <div class="card-head">
           <h2>Tes atribusi</h2>
           <span class="meta">satu request nyata</span>
         </div>
 
-        <p class="muted" style="margin-bottom:16px;line-height:18px">
+        <p class="muted" style="margin-bottom:14px">
           Mengukur drift saat idle, lalu mengirim satu request lewat gateway.
           Pool API yang tidak bergerak berarti tagihan masuk ke Vibe.
         </p>
@@ -442,7 +584,7 @@
           <span class="muted" id="test-hint"></span>
         </div>
 
-        <div id="test-result" class="hidden mt16">
+        <div id="test-result" class="hidden mt14">
           <div class="verdict-line" id="verdict-line" data-v="">
             <span class="tag" id="verdict-tag">—</span>
             <span id="verdict-text">—</span>
@@ -457,9 +599,30 @@
         <h2>Model</h2>
         <span class="meta" id="model-count">—</span>
       </div>
-      <div class="row-btns" style="margin-bottom:16px">
+
+      <!-- context spectrum: real data, sampled by the loupe -->
+      <div class="spectrum-wrap">
+        <div class="spectrum-bar">
+          <span class="lbl">konteks</span>
+          <div class="spectrum" id="spectrum">
+            <canvas id="spectrum-canvas" width="460" height="20"></canvas>
+          </div>
+          <span class="lbl" id="spectrum-scale">32k → 1M</span>
+        </div>
+        <div class="loupe" id="loupe" aria-hidden="true">
+          <div class="grid" id="loupe-grid"></div>
+          <div class="cap-pill">
+            <span class="sw-chip" id="loupe-chip"></span>
+            <span id="loupe-hex">#000000</span>
+            <span id="loupe-meta"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row-btns" style="margin-bottom:12px">
         <input type="text" id="i-filter" placeholder="Cari" style="max-width:240px">
       </div>
+
       <div class="tbl-wrap scroll">
         <table>
           <thead><tr>
@@ -484,6 +647,21 @@ const el = (t, cls, txt) => {
   return n;
 };
 
+/* ---------------- theme ---------------- */
+const THEME_KEY = "pool-panel-theme";
+function applyTheme(t){
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem(THEME_KEY, t); } catch(e){}
+}
+(function initTheme(){
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch(e){}
+  if (saved === "dark" || saved === "light") return applyTheme(saved);
+  /* dark is the default mode; the system preference only decides the first paint
+     if it has never been chosen — this panel is meant to be dark. */
+  applyTheme("dark");
+})();
+
 /* one number format across the screen */
 const pct = n => n == null ? "—" : n.toFixed(2) + "%";
 const usd = n => n == null ? "—" : "$" + n.toFixed(2);
@@ -501,24 +679,416 @@ async function api(path, opts) {
   try { return JSON.parse(t); } catch { return {error: t}; }
 }
 
-/* calibration ticks, built once */
-function buildTicks(sel) {
-  const box = $(sel);
-  if (box.childElementCount) return;
-  for (let i = 0; i <= 20; i++) box.append(el("i", i % 5 === 0 ? "major" : null));
-}
-buildTicks("#ticks-vibe");
-buildTicks("#ticks-api");
+/* ==================================================================
+   LIQUID GLASS LENS — WebGL2
+   Real refraction: rounded-rect distance field -> edge gradient ->
+   convex-lens UV displacement with per-channel dispersion ->
+   two-direction Fresnel rim. The "content" it refracts is the gauge
+   itself (track, liquid fill, calibration ticks), drawn analytically
+   in the fragment shader, so the numbers stay in the DOM where they
+   belong and are crisp.
+   ================================================================== */
+const LENS_VS = `#version 300 es
+in vec2 a_pos;
+void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
+const LENS_FS = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+
+uniform vec2  u_res;
+uniform float u_pct;
+uniform vec3  u_acc;
+uniform vec3  u_acc2;
+uniform vec3  u_track;
+uniform vec3  u_rim;
+uniform float u_lens;
+uniform float u_ticks;
+
+float sdPill(vec2 p, vec2 b, float r){
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+/* what sits underneath the glass */
+vec3 under(vec2 px){
+  vec2 uv = px / u_res;
+  vec3 c = u_track;
+
+  float x = clamp(uv.x, 0.0, 1.0);
+  float inside = smoothstep(u_pct + 0.002, u_pct - 0.002, x);
+
+  vec3 liquid = mix(u_acc, u_acc2, smoothstep(0.0, 1.0, uv.y));
+  c = mix(c, liquid, inside);
+
+  /* meniscus: a bright cap at the head of the liquid */
+  float head = exp(-pow((x - u_pct) / 0.012, 2.0)) * inside;
+  c = mix(c, u_acc2, head * 0.45);
+
+  /* a real 2.4% fill is only a few pixels wide and reads as an end cap, so the
+     exact value also gets a thin marker. It states the position, it does not
+     inflate the amount. */
+  float mark = 1.0 - smoothstep(0.0, 1.6 / u_res.x * 92.0, abs(x - u_pct));
+  c = mix(c, u_acc2, mark * 0.95);
+
+  /* calibration ticks, faint, above the liquid */
+  float t = fract(x * 92.0);
+  float tick = 1.0 - smoothstep(0.0, 0.16, t);
+  float band = smoothstep(0.55, 1.0, uv.y) * (1.0 - smoothstep(0.0, 0.45, uv.y));
+  c = mix(c, c * 1.0 + 0.055, tick * band * u_ticks);
+
+  return c;
+}
+
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec2 hres = u_res * 0.5;
+  vec2 b = hres - 1.5;
+  float r = hres.y - 1.0;
+
+  vec2 p = px - hres;
+  float d = sdPill(p, b, r);
+  float cover = 1.0 - smoothstep(-1.2, 1.2, d);
+  if (cover < 0.004){ fragColor = vec4(0.0); return; }
+
+  /* SDF gradient = surface normal */
+  float e = 1.5;
+  vec2 n = normalize(vec2(
+    sdPill(p + vec2(e, 0.0), b, r) - sdPill(p - vec2(e, 0.0), b, r),
+    sdPill(p + vec2(0.0, e), b, r) - sdPill(p - vec2(0.0, e), b, r)
+  ) + vec2(1e-6));
+
+  /* thickness: 0 at the centre, 1 at the rim — the lens profile */
+  float thick = smoothstep(-b.y * 0.92, 0.0, d);
+  thick = pow(clamp(thick, 0.0, 1.0), 1.9);
+
+  /* convex lens bends the ray inward near the edge */
+  vec2 disp = n * thick * u_lens * 15.0;
+
+  /* dispersion: R bends most, B least */
+  vec3 col;
+  col.r = under(px + disp * 1.12).r;
+  col.g = under(px + disp * 1.00).g;
+  col.b = under(px + disp * 0.88).b;
+
+  /* two-direction Fresnel rim */
+  float fres = pow(thick, 3.0);
+  float rimL = smoothstep(0.45, 1.0, -(n.x * 0.5 + 0.5)) * fres;
+  float rimR = smoothstep(0.45, 1.0,  (n.x * 0.5 + 0.5)) * fres;
+  col += u_rim * (rimL + rimR) * 0.55;
+  col += u_rim * fres * 0.16;
+
+  /* soft top sheen, like light on a glass tube */
+  col += u_rim * smoothstep(0.6, 1.0, 1.0 - abs(p.y) / hres.y) * 0.05;
+
+  fragColor = vec4(col, cover);
+}`;
+
+function compile(gl, type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)){
+    const log = gl.getShaderInfoLog(s);
+    gl.deleteShader(s);
+    throw new Error(log || "shader compile failed");
+  }
+  return s;
+}
+
+const reducedTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
+
+function makeLens(canvasId, capId, colors){
+  const canvas = document.getElementById(canvasId);
+  const cap = document.getElementById(capId);
+  if (!canvas || !cap) return null;
+
+  const gl = canvas.getContext("webgl2", {
+    alpha: true, antialias: true, premultipliedAlpha: false, depth: false, stencil: false
+  });
+  if (!gl) return null;
+
+  let prog, u = {};
+  try {
+    const vs = compile(gl, gl.VERTEX_SHADER, LENS_VS);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, LENS_FS);
+    prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+      throw new Error(gl.getProgramInfoLog(prog) || "link failed");
+    }
+    gl.useProgram(prog);
+
+    // full-screen triangle pair
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1,-1, 1,-1, -1,1,
+      -1,1, 1,-1, 1,1
+    ]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "a_pos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    for (const name of ["u_res","u_pct","u_acc","u_acc2","u_track","u_rim","u_lens","u_ticks"]){
+      u[name] = gl.getUniformLocation(prog, name);
+    }
+  } catch (err) {
+    console.warn("[lens] " + canvasId + ": " + err.message);
+    return null;
+  }
+
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  let pctVal = 0;
+
+  function hexToRgb(h){
+    h = h.trim().replace("#","");
+    if (h.length === 3) h = h.split("").map(c => c + c).join("");
+    return [parseInt(h.slice(0,2),16)/255, parseInt(h.slice(2,4),16)/255, parseInt(h.slice(4,6),16)/255];
+  }
+  function cssVar(name, fallback){
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h){
+      canvas.width = w; canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+
+  function draw(){
+    resize();
+    const strength = reducedTransparency.matches ? 0.0 : 1.0;
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(prog);
+    gl.uniform2f(u.u_res, canvas.width, canvas.height);
+    gl.uniform1f(u.u_pct, Math.min(1, Math.max(0, pctVal / 100)));
+    gl.uniform3fv(u.u_acc,  hexToRgb(colors.acc()));
+    gl.uniform3fv(u.u_acc2, hexToRgb(colors.acc2()));
+    gl.uniform3fv(u.u_track,hexToRgb(colors.track()));
+    gl.uniform3fv(u.u_rim,  hexToRgb(colors.rim()));
+    gl.uniform1f(u.u_lens, strength);
+    gl.uniform1f(u.u_ticks, 1.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  cap.classList.add("gl");
+  window.addEventListener("resize", draw, {passive: true});
+  if (reducedTransparency.addEventListener){
+    reducedTransparency.addEventListener("change", draw);
+  }
+
+  return {
+    set(p){
+      pctVal = p;
+      cap.dataset.pct = String(p);
+      draw();
+    },
+    redraw: draw
+  };
+}
+
+const lenses = {
+  vibe: makeLens("lens-vibe", "cap-vibe", {
+    acc:  () => cssVar("--accent", "#c8923f"),
+    acc2: () => cssVar("--accent-2", "#e8b96a"),
+    track:() => cssVar("--raise", "#242428"),
+    rim:  () => cssVar("--accent-2", "#e8b96a")
+  }),
+  api: makeLens("lens-api", "cap-api", {
+    acc:  () => cssVar("--txt-2", "#a0a0a8"),
+    acc2: () => cssVar("--txt", "#ededed"),
+    track:() => cssVar("--raise", "#242428"),
+    rim:  () => cssVar("--txt-3", "#7e7e88")
+  })
+};
+
+function cssVar(name, fallback){
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+/* ==================================================================
+   PRISM SWEEP — fires once per real test run
+   Rows of vertical ribs travel across the card; contents go briefly
+   out of register and snap back sharp.
+   ================================================================== */
+const sweepEl = $("#sweep");
+const testCard = $("#test-card");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function runSweep(){
+  if (reducedMotion.matches) return;
+  if (reducedTransparency.matches) return;
+  sweepEl.classList.remove("run");
+  testCard.classList.remove("refracting");
+  void sweepEl.offsetWidth;              // restart the animation
+  sweepEl.classList.add("run");
+  testCard.classList.add("refracting");
+  setTimeout(() => {
+    sweepEl.classList.remove("run");
+    testCard.classList.remove("refracting");
+  }, 800);
+}
+
+/* ==================================================================
+   PIXEL LOUPE — 7x7 magnifier over the context spectrum
+   Samples the real canvas pixels; no fake colour.
+   ================================================================== */
+const spectrum = $("#spectrum");
+const spectrumCanvas = $("#spectrum-canvas");
+const loupe = $("#loupe");
+const loupeGrid = $("#loupe-grid");
+const loupeHex = $("#loupe-hex");
+const loupeChip = $("#loupe-chip");
+const loupeMeta = $("#loupe-meta");
+
+let spectrumModels = [];
+let spectrumHover = -1;
+
+/* context size -> colour, a cold-to-brass ramp so the bands are readable */
+function contextColour(ctx, minC, maxC){
+  const t = maxC === minC ? 0 : (Math.log(ctx) - Math.log(minC)) / (Math.log(maxC) - Math.log(minC));
+  const c = Math.min(1, Math.max(0, t));
+  const dark = document.documentElement.dataset.theme === "dark";
+  // stops: deep teal -> cyan -> pale -> brass
+  const stops = dark
+    ? [[22,58,66],[40,110,120],[92,170,168],[200,146,63]]
+    : [[34,86,96],[52,132,142],[124,186,182],[169,105,31]];
+  const seg = Math.min(stops.length - 2, Math.floor(c * (stops.length - 1)));
+  const f = c * (stops.length - 1) - seg;
+  const a = stops[seg], b2 = stops[seg + 1];
+  const mix = a.map((v, i) => Math.round(v + (b2[i] - v) * f));
+  return mix;
+}
+
+const rgbHex = (r, g, b) =>
+  "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+
+function drawSpectrum(models){
+  /* The models cluster into only three real context bands (32k / 256k / 1M), so
+     colouring each model individually produced three flat blocks that read as an
+     error. Instead the bar carries a continuous scale, with a hairline at every
+     model boundary — ordered by context, that is honest and it scans as a ramp. */
+  spectrumModels = [...models].sort((a, b) => (a.context || 0) - (b.context || 0));
+  if (!models.length) return;
+
+  const ctxs = spectrumModels.map(m => m.context || 0).filter(Boolean);
+  const minC = Math.min(...ctxs), maxC = Math.max(...ctxs);
+
+  const rect = spectrum.getBoundingClientRect();
+  const w = Math.max(120, Math.round(rect.width));
+  spectrumCanvas.width = w;
+  spectrumCanvas.height = 20;
+
+  const g = spectrumCanvas.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, w, 20);
+
+  /* continuous ramp left -> right */
+  const grad = g.createLinearGradient(0, 0, w, 0);
+  for (let i = 0; i <= 8; i++){
+    const t = i / 8;
+    const rgb = contextColour(Math.exp(Math.log(minC) + (Math.log(maxC) - Math.log(minC)) * t), minC, maxC);
+    grad.addColorStop(t, rgbHex(rgb[0], rgb[1], rgb[2]));
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, w, 20);
+
+  /* top sheen so the loupe has a second axis of variation */
+  const sheen = g.createLinearGradient(0, 0, 0, 20);
+  sheen.addColorStop(0, "rgba(255,255,255,.22)");
+  sheen.addColorStop(0.45, "rgba(255,255,255,0)");
+  sheen.addColorStop(1, "rgba(0,0,0,.18)");
+  g.fillStyle = sheen;
+  g.fillRect(0, 0, w, 20);
+
+  /* a hairline at each model boundary: 46 ticks the magnifier can resolve */
+  g.fillStyle = "rgba(0,0,0,.28)";
+  spectrumModels.forEach((m, i) => {
+    const x = Math.round(i * w / spectrumModels.length);
+    g.fillRect(x, 0, 1, 20);
+  });
+
+  $("#spectrum-scale").textContent = tok(minC) + " → " + tok(maxC);
+}
+
+function sampleLoupe(clientX, clientY){
+  const rect = spectrum.getBoundingClientRect();
+  const w = spectrumCanvas.width, h = spectrumCanvas.height;
+  const g = spectrumCanvas.getContext("2d");
+
+  let px = Math.floor((clientX - rect.left) / rect.width * w);
+  let py = Math.floor((clientY - rect.top) / rect.height * h);
+  px = Math.min(w - 1, Math.max(0, px));
+  py = Math.min(h - 1, Math.max(0, py));
+
+  // sample a tighter window so the 7x7 grid shows real pixels rather than 7 flat blocks
+  const stepX = Math.max(1, Math.round(w / 300));
+  const stepY = Math.max(1, Math.round(h / 12));
+  const half = 3;
+
+  loupeGrid.replaceChildren();
+  for (let dy = -half; dy <= half; dy++){
+    for (let dx = -half; dx <= half; dx++){
+      const sx = Math.min(w - 1, Math.max(0, px + dx * stepX));
+      const sy = Math.min(h - 1, Math.max(0, py + dy * stepY));
+      const d = g.getImageData(sx, sy, 1, 1).data;
+      const cell = el("i", dx === 0 && dy === 0 ? "center" : null);
+      cell.style.background = rgbHex(d[0], d[1], d[2]);
+      loupeGrid.append(cell);
+    }
+  }
+
+  const centre = g.getImageData(px, py, 1, 1).data;
+  const hex = rgbHex(centre[0], centre[1], centre[2]);
+  loupeHex.textContent = hex;
+  loupeChip.style.background = hex;
+
+  // which model does this column belong to?
+  const idx = Math.min(spectrumModels.length - 1,
+    Math.max(0, Math.floor((clientX - rect.left) / rect.width * spectrumModels.length)));
+  const m = spectrumModels[idx];
+  loupeMeta.textContent = m ? " " + tok(m.context) + " · " + (m.id || "") : "";
+
+  const wrapRect = $("#model").getBoundingClientRect();
+  loupe.style.left = (clientX - wrapRect.left) + "px";
+
+  /* it opens upward like a real loupe, but flips below the bar when the page is
+     scrolled so far that there is no room — a clipped magnifier is useless. */
+  const loupeH = loupe.offsetHeight || 163;
+  const roomAbove = (clientY - wrapRect.top) > loupeH + 14;
+  if (roomAbove){
+    loupe.style.transform = "translate(-50%,-100%)";
+    loupe.style.top = (clientY - wrapRect.top - 10) + "px";
+  } else {
+    loupe.style.transform = "translate(-50%,0)";
+    loupe.style.top = (clientY - wrapRect.top + 22) + "px";
+  }
+  loupe.classList.add("on");
+}
+
+spectrum.addEventListener("mousemove", e => sampleLoupe(e.clientX, e.clientY));
+spectrum.addEventListener("mouseleave", () => loupe.classList.remove("on"));
+
+/* ---------------- state ---------------- */
 function renderState(s) {
   const gwUp = s.gateway?.up;
   $("#d-gw").className = "dot " + (gwUp ? "on" : "off");
-  $("#t-gw").textContent = gwUp ? "gateway aktif" : "gateway mati";
+  $("#d-gw").title = gwUp ? "gateway aktif" : "gateway mati";
   $("#d-svc").className = "dot " + (s.service?.active ? "on" : "off");
-  $("#t-svc").textContent = s.service?.active
-    ? (s.service.enabled ? "service aktif" : "aktif, tanpa autostart")
-    : "service mati";
-  $("#side-base").textContent = s.gateway?.base_url || "—";
+  $("#d-svc").title = s.service?.active ? "service aktif" : "service mati";
 
   const vibe = s.pools?.vibe, ap = s.pools?.api;
 
@@ -529,6 +1099,7 @@ function renderState(s) {
     $("#vibe-pct").textContent = pct(p);
     $("#vibe-amt").textContent = usd(p * vibe.initial_budget / 100) + " dari $" + vibe.initial_budget.toFixed(0);
     $("#vibe-bar").style.width = Math.min(100, p) + "%";
+    if (lenses.vibe) lenses.vibe.set(p);
   }
   if (ap) {
     const p = ap.usage_percentage;
@@ -539,6 +1110,7 @@ function renderState(s) {
     const bar = $("#api-bar");
     bar.style.width = Math.min(100, p) + "%";
     bar.className = "api" + (p >= 85 ? " crit" : "");
+    if (lenses.api) lenses.api.set(p);
   }
 
   if (vibe?.reset_at) {
@@ -566,12 +1138,10 @@ function renderState(s) {
   if (document.activeElement !== $("#i-port")) $("#i-port").value = s.config?.port || "";
   $("#sw-attr").setAttribute("aria-checked", s.config?.attribution ? "true" : "false");
 
-  /* ledger: ranked list with thin bars */
+  /* ledger — /usage returns one row per day AND per model, so aggregate */
   const led = $("#ledger");
   led.replaceChildren();
 
-  /* /usage returns one row per day AND per model — aggregate before showing,
-     otherwise the same date repeats once per model it served. */
   const byDay = new Map();
   for (const r of (s.usage?.rows || [])) {
     const d = r.day;
@@ -609,6 +1179,7 @@ function renderModels(list) {
   const q = $("#i-filter").value.trim().toLowerCase();
   const sel = $("#i-model");
   const keep = sel.value;
+  const prevModel = keep;
   sel.replaceChildren();
   let shown = 0;
 
@@ -642,7 +1213,9 @@ function renderModels(list) {
     tr.append(td);
     tb.append(tr);
   }
-  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  if (prevModel && [...sel.options].some(o => o.value === prevModel)) sel.value = prevModel;
+
+  drawSpectrum(list);
 }
 
 async function loadAll() {
@@ -675,10 +1248,19 @@ document.addEventListener("click", async e => {
   if (!t) return;
 
   if (t.dataset && t.dataset.jump) {
-    document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", "false"));
+    document.querySelectorAll(".rail-nav button").forEach(b => b.setAttribute("aria-current", "false"));
     t.setAttribute("aria-current", "true");
     const target = document.getElementById(t.dataset.jump);
     if (target) target.scrollIntoView({behavior: "smooth", block: "start"});
+    return;
+  }
+
+  if (t.id === "b-theme") {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    if (lenses.vibe) lenses.vibe.redraw();
+    if (lenses.api) lenses.api.redraw();
+    if (spectrumModels.length) drawSpectrum(spectrumModels);
     return;
   }
 
@@ -719,6 +1301,7 @@ document.addEventListener("click", async e => {
 
   if (t.id === "b-test") {
     t.disabled = true;
+    runSweep();
     $("#test-hint").textContent = "mengukur drift 11s";
     $("#test-result").classList.remove("hidden");
     $("#verdict-line").dataset.v = "";
@@ -785,6 +1368,24 @@ $("#sw-attr").addEventListener("keydown", e => {
     $("#sw-attr").click();
   }
 });
+
+/* keep the loupe geometry honest when the window changes */
+window.addEventListener("resize", () => {
+  loupe.classList.remove("on");
+  if (spectrumModels.length) drawSpectrum(spectrumModels);
+}, {passive: true});
+
+if (window.matchMedia("(prefers-color-scheme: light)").addEventListener){
+  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", e => {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch(err){}
+    if (saved) return;
+    applyTheme(e.matches ? "light" : "dark");
+    if (lenses.vibe) lenses.vibe.redraw();
+    if (lenses.api) lenses.api.redraw();
+    if (spectrumModels.length) drawSpectrum(spectrumModels);
+  });
+}
 
 loadAll();
 setInterval(() => { if (!document.hidden) loadAll(); }, 15000);
