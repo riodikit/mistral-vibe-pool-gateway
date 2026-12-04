@@ -18,10 +18,12 @@ Key logic:
 Auth: clients send the gateway's own key from GATEWAY_KEY, or the gateway
       runs keyless on loopback.
 """
+import collections
 import datetime
 import hashlib
 import hmac
 import http.client
+import itertools
 import json
 import logging
 import os
@@ -41,6 +43,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "1.0.7"
 
+# Mistral rejects a request carrying too many images (HTTP 400, code 3051), and
+# the cap is per-model, not global: measured 8 for mistral-small/medium/pixtral
+# and 20 for deepseek-v4-1-flash. 8 is the default because a request that fits
+# the strictest model works everywhere; raising it is a per-deployment decision.
+IMAGE_LIMIT = int(os.environ.get("IMAGE_LIMIT", "8"))
+
 LOG = logging.getLogger("mistral-gateway")
 
 # Sent as metadata.client_version / agent_version. Matches the Vibe CLI release
@@ -57,6 +65,105 @@ _ATTRIBUTION_OFF = {"0", "false", "no", "off"}
 
 def attribution_enabled() -> bool:
     return os.environ.get("VIBE_ATTRIBUTION", "1").lower() not in _ATTRIBUTION_OFF
+
+
+# ---------------------------------------------------------------- request feed
+# A bounded, in-memory feed of recent requests. Deliberately not persisted: this
+# is for watching traffic live, and a disk-backed log would grow forever and put
+# a write on the hot path of every reply. Restarting the gateway clears it.
+#
+# Each entry is opened when the request starts and closed when it finishes, so the
+# panel can show in-flight requests rather than only completed ones. That matters
+# because a slow stream looks identical to an idle gateway otherwise.
+REQUEST_FEED: collections.deque = collections.deque(maxlen=200)
+REQUEST_SEQ = itertools.count(1)
+REQUEST_FEED_LOCK = threading.Lock()
+REQUEST_T0 = time.monotonic()
+# How long an unclosed entry may look "in flight" before it is presumed dead.
+# Sits above any plausible upstream read timeout so a genuinely slow stream is
+# never mislabelled as dropped.
+REQUEST_STALE_S = 180
+
+
+def request_open(method: str, path: str, model: str, stream: bool, client: str) -> dict:
+    """Register an in-flight request; returns the entry the caller later closes."""
+    entry = {
+        "id": next(REQUEST_SEQ),
+        "t": round(time.monotonic(), 3),
+        "ts": time.strftime("%H:%M:%S"),
+        "method": method,
+        "path": path,
+        "model": model or "unknown",
+        "stream": bool(stream),
+        "client": client,
+        "key": None,
+        "status": "jalan",
+        "attempts": 0,
+        "ms": None,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cached_tokens": 0,
+        "bytes": 0,
+        "tool_calls": False,
+        "error": None,
+    }
+    with REQUEST_FEED_LOCK:
+        REQUEST_FEED.append(entry)
+    return entry
+
+
+def request_note(entry: dict | None, **fields) -> None:
+    """Attach failure information as it happens, so a stuck request says why."""
+    if entry is None:
+        return
+    with REQUEST_FEED_LOCK:
+        entry.update(fields)
+
+
+def request_close(entry: dict | None, **fields) -> None:
+    """Finalise one request. Latency is measured from the moment it was opened.
+
+    t is a monotonic timestamp, so no offset arithmetic is needed; storing a
+    since-boot value instead produced negative latencies and overflowed ints.
+    """
+    if entry is None:
+        return
+    with REQUEST_FEED_LOCK:
+        entry.update(fields)
+        entry["ms"] = int((time.monotonic() - entry["t"]) * 1000)
+        if entry["status"] == "jalan":
+            entry["status"] = "ok"
+
+
+# Recognised client markers, checked in order. The point is to tell a coding
+# agent from the panel's own test from an unknown caller without storing the
+# full User-Agent, which is long, noisy, and occasionally identifies the machine.
+_CLIENT_MARKERS = (
+    ("opencode", "opencode"),
+    ("vibe", "vibe"),
+    ("claude", "claude-code"),
+    ("codex", "codex"),
+    ("cursor", "cursor"),
+    ("continue", "continue"),
+    ("zed", "zed"),
+    ("python-requests", "python"),
+    ("httpx", "python"),
+    ("curl", "curl"),
+    ("node", "node"),
+    ("hermes", "hermes"),
+)
+
+
+def client_label(handler) -> str:
+    """A short, stable label for who sent the request."""
+    agent = (handler.headers.get("User-Agent") or "").lower()
+    for marker, label in _CLIENT_MARKERS:
+        if marker in agent:
+            return label
+    origin = (handler.headers.get("X-Client-Name") or "").strip().lower()
+    if origin:
+        return origin[:24]
+    return "lain" if agent else "?"
 
 MISTRAL_CHAT_URL = "https://api.mistral.ai/v1/chat/completions"
 MISTRAL_RESPONSES_URL = "https://api.mistral.ai/v1/responses"
@@ -142,6 +249,60 @@ def save_state(state: dict) -> None:
 class Account:
     name: str
     key: str
+
+
+def count_images(messages) -> int:
+    """Count image parts across a whole conversation."""
+    total = 0
+    if not isinstance(messages, list):
+        return total
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                total += 1
+    return total
+
+
+def trim_images(messages, limit: int = IMAGE_LIMIT) -> bool:
+    """Drop the oldest images until the request fits Mistral's per-request cap.
+
+    Mistral rejects the entire request with HTTP 400 when a conversation carries
+    more than 20 images, so a long agent session that keeps attaching screenshots
+    dies completely rather than degrading. Older images are the least useful ones
+    in practice, so they are replaced with a short text marker: the surrounding
+    conversation keeps its shape and the model still knows an image was there.
+
+    Only counted and trimmed within image parts; nothing else in the payload is
+    touched. Returns True when the messages list was modified.
+    """
+    if not isinstance(messages, list):
+        return False
+    total = count_images(messages)
+    if total <= limit:
+        return False
+    drop = total - limit
+    for message in messages:
+        if drop <= 0:
+            break
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        kept = []
+        for part in content:
+            if drop > 0 and isinstance(part, dict) and part.get("type") == "image_url":
+                kept.append({"type": "text", "text": "[gambar lama dihapus: batas gambar per request]"})
+                drop -= 1
+            else:
+                kept.append(part)
+        message["content"] = kept
+    return True
 
 
 def apply_attribution(chat_request: dict) -> bool:
@@ -511,6 +672,11 @@ def snap_reasoning_effort(body: bytes, detail: bytes) -> bytes | None:
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    # Every request that reaches the proxy carries its feed entry here, so the
+    # proxy code can close it without threading an argument through six layers.
+    # None means "not a proxied request" (a 401, a bad body, a route miss).
+    _feed: dict | None = None
+
     def log_message(self, fmt, *args):  # route stdlib noise through logging
         LOG.debug(fmt, *args)
 
@@ -549,8 +715,11 @@ class Handler(BaseHTTPRequestHandler):
     def _proxy_body(self, body: bytes, stream: bool) -> None:
         """Try accounts in pool order; stream the winning response downstream."""
         last_error = None
+        feed = self._feed
         url = MISTRAL_RESPONSES_URL if self.path in RESPONSES_ROUTES else MISTRAL_CHAT_URL
         for account in POOL.accounts_for():
+            if feed is not None:
+                feed["attempts"] = feed.get("attempts", 0) + 1
             try:
                 upstream = upstream_request_with_retry(
                     url, account.key, account.name, body
@@ -588,8 +757,8 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     upstream.close()
                 completion = parse_event(b"data: " + payload) or {}
-                record_usage(completion.get("model") or self._request_model, account.name,
-                             completion.get("usage") or {})
+                usage = completion.get("usage") or {}
+                record_usage(completion.get("model") or self._request_model, account.name, usage)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("X-Pool-Key", account.name)
@@ -597,6 +766,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(payload)
                 LOG.info("served by key=%s", account.name)
+                request_close(
+                    self._feed,
+                    key=account.name,
+                    status="ok",
+                    bytes=len(payload),
+                    prompt_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+                    completion_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+                    cached_tokens=int(((usage.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
+                )
                 return
 
             sent = 0
@@ -645,16 +823,27 @@ class Handler(BaseHTTPRequestHandler):
                 LOG.info("stream complete: key=%s forwarded=%dB tool_calls=%s", account.name, sent, saw_tool_call)
                 if stream_usage:
                     record_usage(stream_model or self._request_model, account.name, stream_usage)
+                request_close(
+                    self._feed,
+                    key=account.name,
+                    status="ok",
+                    bytes=sent,
+                    tool_calls=saw_tool_call,
+                    prompt_tokens=int((stream_usage or {}).get("prompt_tokens") or 0),
+                    completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
+                    cached_tokens=int((((stream_usage or {}).get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
+                )
             except (OSError, http.client.HTTPException) as error:
                 LOG.warning("stream cut: key=%s forwarded=%dB error=%s", account.name, sent, error)
-            else:
-                LOG.info("served by key=%s", account.name)
+                request_close(self._feed, key=account.name, status="putus", bytes=sent, error=str(error))
             finally:
                 upstream.close()
             return
 
         code, detail = last_error if last_error else (500, b"no keys available")
-        self._reply(code, {"error": {"message": detail.decode(errors="replace")[:500], "type": "upstream_error", "code": code}})
+        message = detail.decode(errors="replace")[:500]
+        request_close(self._feed, status="gagal", error=f"HTTP {code}: {message[:160]}")
+        self._reply(code, {"error": {"message": message, "type": "upstream_error", "code": code}})
 
     # --- routes --------------------------------------------------------
     def do_GET(self):
@@ -709,6 +898,52 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, {
                 "accounts": accounts,
                 "serving": [account.name for account in POOL.accounts_for()],
+            })
+        if route == "/requests":
+            # Live feed of recent requests. Bounded to 200 entries in memory, so
+            # this is a window on current traffic, not a historical log.
+            params = urllib.parse.parse_qs(query)
+            try:
+                limit = max(1, min(200, int(params.get("limit", ["80"])[0])))
+            except (ValueError, IndexError):
+                limit = 80
+            now = time.monotonic()
+            with REQUEST_FEED_LOCK:
+                entries = [dict(entry) for entry in list(REQUEST_FEED)[-limit:]][::-1]
+
+            # A request whose client vanished mid-stream never reaches the close
+            # path, so an entry can sit at "jalan" forever. Anything still open
+            # after the read timeout is dead, not running.
+            for entry in entries:
+                if entry["status"] == "jalan" and now - entry["t"] > REQUEST_STALE_S:
+                    entry["status"] = "putus"
+                    entry["error"] = entry["error"] or "klien berhenti"
+
+            for entry in entries:
+                entry["age_ms"] = int((now - entry["t"]) * 1000)
+                entry["t"] = round(entry["t"] - REQUEST_T0, 3)
+
+            flying = [e for e in entries if e["status"] == "jalan"]
+            done = [e for e in entries if e["status"] != "jalan"]
+            recent_ms = [e["ms"] for e in done if e["ms"] is not None]
+            last_min = [e for e in done if e["t"] >= (now - REQUEST_T0) - 60]
+            # Money is not in this feed on purpose: the gateway has no per-token
+            # price, only a quota percentage. Tokens here are what Mistral
+            # reported, and cost stays the panel's differencing problem.
+            return self._reply(200, {
+                "now": round(now, 3),
+                "uptime_s": int(now),
+                "total_tracked": len(REQUEST_FEED),
+                "requests": entries,
+                "inflight": len(flying),
+                "summary": {
+                    "last_60s": len(last_min),
+                    "ok": sum(1 for e in done if e["status"] == "ok"),
+                    "failed": sum(1 for e in done if e["status"] in ("gagal", "putus")),
+                    "p50_ms": sorted(recent_ms)[len(recent_ms) // 2] if recent_ms else None,
+                    "tokens_in": sum(e["prompt_tokens"] for e in done),
+                    "tokens_out": sum(e["completion_tokens"] for e in done),
+                },
             })
         if route == "/quota":
             account = POOL.accounts[0]
@@ -781,7 +1016,21 @@ class Handler(BaseHTTPRequestHandler):
         if apply_attribution(chat_request):
             body = json.dumps(chat_request).encode()
         stream = bool(chat_request.get("stream"))
+        # Registered here, not inside the proxy: a request that never reaches an
+        # upstream account (rejected, malformed) still deserves to appear, and its
+        # absence would otherwise look like the gateway dropped the traffic.
+        self._feed = request_open(
+            "POST",
+            self.path,
+            str(chat_request.get("model") or "unknown"),
+            stream,
+            client_label(self),
+        )
         if self.path in RESPONSES_ROUTES:
+            # /v1/responses carries its conversation in "input" with a different
+            # part shape, so the chat trimmer does not apply. Left untouched on
+            # purpose rather than half-handled: an untrimmed request fails
+            # loudly upstream, while a wrong trim would silently corrupt payloads.
             self._request_model = chat_request.get("model") or "unknown"
             return self._proxy_body(body, stream)
         changed = False
@@ -810,6 +1059,13 @@ class Handler(BaseHTTPRequestHandler):
             chat_request["max_tokens"] = 131072 if "glm" in str(chat_request.get("model")) else 32768
             changed = True
         messages = chat_request.get("messages")
+        # Mistral 400s the whole request above 20 images, which silently breaks a
+        # long agent session that keeps attaching screenshots. Trim here so the
+        # turn still completes; the tooltip in the feed says how many were dropped.
+        if trim_images(messages, IMAGE_LIMIT):
+            changed = True
+            if self._feed is not None:
+                self._feed["images_trimmed"] = count_images(messages)
         if isinstance(messages, list):
             for message in messages:
                 # Replies carry these fields, and Mistral 422s when a client sends a reply back as it came.

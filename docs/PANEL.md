@@ -16,6 +16,38 @@ are the ones a CLI answers badly: *how much of the $150 is left, did the last ch
 actually move billing, which models are available, is the service even running.* All of
 that is one screen here.
 
+## Request feed
+
+The `Request` tab watches traffic as it happens. The gateway keeps the last 200
+requests in memory and exposes them at `/requests`; the panel polls that every
+two seconds while the tab is visible, and stops entirely when it is hidden.
+
+Each entry is opened when the request starts and closed when it finishes, so the
+list shows in-flight requests rather than only completed ones — otherwise a slow
+stream would look identical to an idle gateway. An in-flight row shows how long
+it has been running, which updates on every poll.
+
+```
+Jam       Klien      Model                       Jalur    ms     in     out   Status
+22:27:00  opencode   deepseek-v4-1-flash-1017    stream   2s     ·      ·     jalan
+22:26:58  opencode   deepseek-v4-1-flash-1017    stream   3 150  49 823  610   ok
+22:26:55  curl       mistral-small-latest        json     680    16      3    ok
+```
+
+Statuses: `ok`, `jalan` (in flight), `putus` (upstream or client dropped),
+`gagal` (upstream rejected it). A failure carries its reason in the row tooltip.
+
+Two deliberate limits:
+
+- **Not persisted.** This is a window on current traffic, not a historical log.
+  Restarting the gateway clears it. Durable history lives in `usage.db`.
+- **No money in it.** The gateway has no per-token price, only a quota
+  percentage, so cost is not shown here rather than guessed.
+
+A request still open after 180 seconds is relabelled `putus` on read. Without
+that, a client that vanished mid-stream would leave a row claiming to be running
+forever.
+
 ## What it can do
 
 | Panel | Action |
@@ -25,6 +57,7 @@ that is one screen here.
 | Konfigurasi | edit `BIND`, `PORT`, toggle attribution, save to `gateway.env` |
 | Tes atribusi | send one real request, read the budget before/after, name the pool |
 | Pemakaian | per-day usage rows from the gateway's SQLite stats |
+| Request | live feed of traffic — in-flight requests, latency, tokens, client |
 | Model | all models with context length, vision and tool-calling flags, searchable |
 | Rotate key | generate a new `GATEWAY_KEY` |
 

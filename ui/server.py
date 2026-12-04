@@ -410,6 +410,28 @@ def api_test(payload: dict) -> dict:
     }
 
 
+def api_requests(limit: int = 80) -> dict:
+    """Live request feed, proxied from the gateway.
+
+    Deliberately not folded into api_state(): the state call is slow (it reads the
+    billing API) while this one is a memory read, so the panel can poll this every
+    couple of seconds without hammering Mistral.
+    """
+    ok, data = gw_get(f"/requests?limit={int(limit)}")
+    if not ok:
+        # A raw exception class name ("URLError") tells the reader nothing and
+        # looks like a panel bug. This is the one case worth naming plainly:
+        # the gateway service is down, which the reader can act on.
+        err = data.get("error") or ""
+        detail = data.get("detail") or ""
+        if err in ("URLError", "ConnectionRefusedError", "TimeoutError") or "refused" in detail:
+            message = "gateway tidak berjalan"
+        else:
+            message = err or "tidak diketahui"
+        return {"ok": False, "requests": [], "summary": {}, "error": message}
+    return {"ok": True, **data}
+
+
 def api_config(payload: dict) -> dict:
     updates: dict[str, str] = {}
     if "bind" in payload:
@@ -483,6 +505,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(api_state())
         if path == "/api/models":
             return self._json(api_models())
+        if path == "/api/requests":
+            query = self.path.partition("?")[2]
+            try:
+                limit = int((query.split("limit=")[1].split("&")[0]) if "limit=" in query else 80)
+            except (ValueError, IndexError):
+                limit = 80
+            return self._json(api_requests(limit))
         if path == "/favicon.ico":
             return self._send(204, b"", "image/x-icon")
         self._json({"error": f"unknown route {path}"}, 404)
