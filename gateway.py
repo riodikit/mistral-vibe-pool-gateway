@@ -38,6 +38,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -48,6 +49,11 @@ VERSION = "1.0.7"
 # and 20 for deepseek-v4-1-flash. 8 is the default because a request that fits
 # the strictest model works everywhere; raising it is a per-deployment decision.
 IMAGE_LIMIT = int(os.environ.get("IMAGE_LIMIT", "8"))
+
+# A request body cap. Long agent turns with many images legitimately reach tens of
+# MB, so this is generous, but unbounded reads on a loopback socket let a runaway
+# client exhaust memory. Applies to both the Content-Length and chunked paths.
+MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", str(64 * 1024 * 1024)))
 
 LOG = logging.getLogger("mistral-gateway")
 
@@ -695,6 +701,116 @@ def snap_reasoning_effort(body: bytes, detail: bytes) -> bytes | None:
     return json.dumps(chat_request).encode()
 
 
+# --- HTTP shaping ----------------------------------------------------------
+# A native provider sends SSE with chunked framing and keeps the connection open.
+# The gateway used to mark the end of a stream by closing the socket, which works
+# for a bare client but breaks in front of any buffering proxy (nginx and Cloudflare
+# hold non-chunked responses) and forces a fresh TCP connection for every turn of an
+# agent loop.
+
+CORS_ORIGINS = tuple(
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+)
+
+
+def loopback_origin(origin: str) -> bool:
+    if not origin.startswith(("http://", "https://")):
+        return False
+    host = origin.split("://", 1)[1].split("/", 1)[0]
+    if ":" in host and not host.endswith("]"):
+        host = host.rsplit(":", 1)[0]
+    return host in LOOPBACK_HOSTS
+
+
+def cors_headers(origin: str | None) -> dict:
+    """Answer a browser origin only if it is loopback or explicitly listed.
+
+    A wildcard would let any page open in the user's browser drive this gateway
+    with their quota, so the default stays loopback-only and CORS_ORIGINS opts in
+    to more.
+    """
+    if not origin:
+        return {}
+    if origin in CORS_ORIGINS or loopback_origin(origin):
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+            "Vary": "Origin",
+        }
+    return {}
+
+
+def is_responses_path(path: str) -> bool:
+    return path.partition("?")[0] in RESPONSES_ROUTES
+
+
+def sse_chunk(payload: bytes) -> bytes:
+    """Frame one SSE payload as an HTTP chunk."""
+    return b"%x\r\n%s\r\n" % (len(payload), payload)
+
+
+def finalize_usage_chunk(event: bytes) -> bytes:
+    """Give a usage-only chunk the placeholder choice that clients expect.
+
+    With stream_options.include_usage the last chunk carries the totals with
+    `"choices": []`. OpenAI sends one empty-delta choice there instead, and clients
+    that read choices[0] unconditionally either throw or report zero tokens for a
+    response that did generate text.
+    """
+    if not event.startswith(b"data: "):
+        return event
+    data_line, separator, tail = event.partition(b"\n\n")
+    if not separator:
+        data_line = data_line.rstrip(b"\n")
+        tail = b"\n" if event.endswith(b"\n") else b""
+    body = data_line[6:].strip()
+    if not body or body == b"[DONE]":
+        return event
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return event
+    if not isinstance(parsed, dict) or "usage" not in parsed:
+        return event
+    if parsed.get("choices"):  # already carries a delta or a finish_reason
+        return event
+    parsed["choices"] = [{
+        "index": 0,
+        "delta": {},
+        "logprobs": None,
+        "finish_reason": None,
+    }]
+    return b"data: " + json.dumps(parsed).encode() + separator + tail
+
+
+def upstream_error_message(code: int, detail: bytes, model: str | None = None) -> str:
+    """Readable text for an error the provider wrapped inside a JSON envelope.
+
+    The gateway used to forward the raw upstream body as `message`, so a client saw
+    a JSON document where a sentence belongs; clients that print error.message then
+    showed something like {\"object\":\"error\",\"message\":\"...\"} to the user.
+    """
+    text = detail.decode(errors="replace").strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text[:500] or f"HTTP {code}"
+    if isinstance(parsed, dict):
+        inner = parsed.get("error")
+        if isinstance(inner, dict):
+            text = str(inner.get("message") or "").strip() or text
+        elif isinstance(inner, str) and inner.strip():
+            text = inner.strip()
+        elif parsed.get("message"):
+            text = str(parsed["message"]).strip()
+    if code == 404 and model and "model" in text.lower():
+        return f"model '{model}' tidak tersedia untuk key ini: {text}"[:500]
+    return text[:500]
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -702,6 +818,7 @@ class Handler(BaseHTTPRequestHandler):
     # proxy code can close it without threading an argument through six layers.
     # None means "not a proxied request" (a 401, a bad body, a route miss).
     _feed: dict | None = None
+    _request_model: str | None = None
 
     def log_message(self, fmt, *args):  # route stdlib noise through logging
         LOG.debug(fmt, *args)
@@ -715,6 +832,8 @@ class Handler(BaseHTTPRequestHandler):
         if code >= 400:
             self.send_header("Connection", "close")  # request body may be unread
         for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        for name, value in cors_headers(self.headers.get("Origin")).items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
@@ -742,6 +861,9 @@ class Handler(BaseHTTPRequestHandler):
         """Try accounts in pool order; stream the winning response downstream."""
         last_error = None
         feed = self._feed
+        # A request id the caller can quote back, like a native provider's. The feed
+        # id is already unique per request, so it doubles as the traceable handle.
+        request_id = f"gw-{feed['id']}" if feed and feed.get("id") else f"gw-{uuid.uuid4().hex[:12]}"
         url = MISTRAL_RESPONSES_URL if self.path in RESPONSES_ROUTES else MISTRAL_CHAT_URL
         for account in POOL.accounts_for():
             if feed is not None:
@@ -787,8 +909,11 @@ class Handler(BaseHTTPRequestHandler):
                 record_usage(completion.get("model") or self._request_model, account.name, usage)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
-                self.send_header("X-Pool-Key", account.name)
                 self.send_header("Content-Length", str(len(payload)))
+                self.send_header("X-Pool-Key", account.name)
+                self.send_header("X-Request-Id", request_id)
+                for name, value in cors_headers(self.headers.get("Origin")).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(payload)
                 LOG.info("served by key=%s", account.name)
@@ -804,15 +929,44 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             sent = 0
+            last_write = 0.0
+            usage_emitted = False
+            # Declared before the try: the client-hangup branch below reads these, and
+            # it can fire before the first upstream event ever arrives.
+            pending = b""
+            saw_tool_call = False
+            stream_usage = None
+            stream_model = None
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
+                self.send_header("Connection", "keep-alive")
+                # Chunked framing is what makes this behave like a native provider:
+                # the end of the stream is marked by a zero-length chunk instead of
+                # a socket close, so the connection survives between turns and any
+                # proxy in front can pass events through as they arrive.
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("X-Request-Id", request_id)
                 for name, value in read_ratelimit_headers(upstream).items():
                     self.send_header(f"X-Pool-{name}", f"{account.name}: {value}")
                 self.send_header("X-Pool-Key", account.name)
+                for name, value in cors_headers(self.headers.get("Origin")).items():
+                    self.send_header(name, value)
                 self.end_headers()
+
+                def emit(event: bytes) -> None:
+                    """Write one SSE event as an HTTP chunk and make it visible now."""
+                    nonlocal sent, last_write, usage_emitted
+                    event = finalize_usage_chunk(event)
+                    self.wfile.write(sse_chunk(event))
+                    self.wfile.flush()
+                    sent += len(event)
+                    last_write = time.monotonic()
+                    if b'"usage"' in event:
+                        usage_emitted = True
+
                 pending = b""
                 saw_tool_call = False
                 stream_usage = None
@@ -827,9 +981,7 @@ class Handler(BaseHTTPRequestHandler):
                     while b"\n\n" in pending:
                         raw_event, pending = pending.split(b"\n\n", 1)
                         event, saw_tool_call = normalize_stream_event(raw_event + b"\n\n", saw_tool_call)
-                        self.wfile.write(event)
-                        sent += len(event)
-                        self.wfile.flush()
+                        emit(event)
                         event_json = parse_event(event) or {}
                         event_json = event_json.get("response") or event_json
                         stream_model = event_json.get("model") or stream_model
@@ -839,13 +991,19 @@ class Handler(BaseHTTPRequestHandler):
                     pending = b""
                 if pending:
                     tail_event, saw_tool_call = normalize_stream_event(pending, saw_tool_call)
-                    self.wfile.write(tail_event)
-                    sent += len(tail_event)
-                    self.wfile.flush()
+                    emit(tail_event)
                     event_json = parse_event(tail_event) or {}
                     event_json = event_json.get("response") or event_json
                     stream_model = event_json.get("model") or stream_model
                     stream_usage = event_json.get("usage") or stream_usage
+
+                # A client that dropped its socket leaves a half-finished turn on
+                # the record unless it is closed here. This used to show up as a row
+                # labelled jalan forever, or as a silent hole in the feed.
+                if not usage_emitted:
+                    LOG.info("stream ended without usage: key=%s", account.name)
+                self.wfile.write(b"0\r\n\r\n")  # terminate the chunked body
+                self.wfile.flush()
                 LOG.info("stream complete: key=%s forwarded=%dB tool_calls=%s", account.name, sent, saw_tool_call)
                 if stream_usage:
                     record_usage(stream_model or self._request_model, account.name, stream_usage)
@@ -859,6 +1017,18 @@ class Handler(BaseHTTPRequestHandler):
                     completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
                     cached_tokens=int((((stream_usage or {}).get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
                 )
+            except (BrokenPipeError, ConnectionResetError) as error:
+                # The caller hung up. That is not an upstream fault, so it must not be
+                # reported as one: it is its own status, and the quota already spent
+                # on the tokens consumed so far is still recorded.
+                LOG.info("client hung up: key=%s forwarded=%dB", account.name, sent)
+                if stream_usage:
+                    record_usage(stream_model or self._request_model, account.name, stream_usage)
+                request_close(
+                    self._feed, key=account.name, status="putus", bytes=sent, error="klien berhenti",
+                    prompt_tokens=int((stream_usage or {}).get("prompt_tokens") or 0),
+                    completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
+                )
             except (OSError, http.client.HTTPException) as error:
                 LOG.warning("stream cut: key=%s forwarded=%dB error=%s", account.name, sent, error)
                 request_close(self._feed, key=account.name, status="putus", bytes=sent, error=str(error))
@@ -867,11 +1037,27 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         code, detail = last_error if last_error else (500, b"no keys available")
-        message = detail.decode(errors="replace")[:500]
+        message = upstream_error_message(code, detail, feed.get("model") if feed else None)
         request_close(self._feed, status="gagal", error=f"HTTP {code}: {message[:160]}")
         self._reply(code, {"error": {"message": message, "type": "upstream_error", "code": code}})
 
     # --- routes --------------------------------------------------------
+    def do_OPTIONS(self):
+        """Answer the CORS preflight a browser sends before a JSON POST.
+
+        Without this, a page-based client cannot call the gateway at all: the
+        preflight fails and the real request is never sent.
+        """
+        allowed = cors_headers(self.headers.get("Origin"))
+        if not allowed:
+            return self._reply(403, {"error": {"message": "origin not allowed"}})
+        self.send_response(204)
+        for name, value in allowed.items():
+            self.send_header(name, value)
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         if not self._host_allowed():
             return self._reply(403, {"error": {"message": "forbidden host"}})
@@ -1024,8 +1210,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ("/v1/chat/completions", "/v1/chat/completions/", "/chat/completions") + RESPONSES_ROUTES:
             return self._reply(404, {"error": {"message": f"unknown route {self.path}"}})
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-            return self._reply(411, {"error": {"message": "Content-Length required"}})
-        # application/json forces a CORS preflight, which this server never answers
+            # Some HTTP clients send the request body chunked rather than with a
+            # length. A native provider accepts that, so this reads it instead of
+            # answering 411 and forcing the caller to reshape its request.
+            try:
+                body = self._read_chunked_body()
+            except (ValueError, OSError) as error:
+                return self._reply(400, {"error": {"message": f"bad chunked body: {error}"}})
+            chat_request = None
+            try:
+                chat_request = json.loads(body)
+            except ValueError:
+                chat_request = None
+            if not isinstance(chat_request, dict):
+                return self._reply(400, {"error": {"message": "invalid JSON body"}})
+            return self._dispatch_chat(chat_request, body)
+        # A charset suffix is legal on JSON and clients send it; matching the bare
+        # MIME type with get_content_type() accepts both.
         if self.headers.get_content_type() != "application/json":
             return self._reply(415, {"error": {"message": "Content-Type must be application/json"}})
         try:
@@ -1034,6 +1235,8 @@ class Handler(BaseHTTPRequestHandler):
             length = -1
         if length < 0:
             return self._reply(400, {"error": {"message": "invalid Content-Length"}})
+        if length > MAX_BODY_BYTES:
+            return self._reply(413, {"error": {"message": f"body exceeds {MAX_BODY_BYTES} bytes"}})
         body = self.rfile.read(length)
         try:
             chat_request = json.loads(body)
@@ -1041,6 +1244,48 @@ class Handler(BaseHTTPRequestHandler):
             chat_request = None
         if not isinstance(chat_request, dict):
             return self._reply(400, {"error": {"message": "invalid JSON body"}})
+        return self._dispatch_chat(chat_request, body)
+
+    def _read_chunked_body(self) -> bytes:
+        """Read a chunked request body into one buffer.
+
+        Bounded by MAX_BODY_BYTES for the same reason the Content-Length path is:
+        an unauthenticated loopback caller must not be able to make the gateway
+        allocate without limit.
+        """
+        chunks = []
+        total = 0
+        while True:
+            size_line = self.rfile.readline(65536).strip()
+            if not size_line:
+                raise ValueError("missing chunk size")
+            size_text = size_line.split(b";", 1)[0]
+            try:
+                size = int(size_text, 16)
+            except ValueError:
+                raise ValueError(f"invalid chunk size {size_text[:16]!r}")
+            if size == 0:
+                # Trailer section, terminated by a blank line.
+                while True:
+                    trailer = self.rfile.readline(65536)
+                    if trailer in (b"\r\n", b"\n", b""):
+                        break
+                break
+            total += size
+            if total > MAX_BODY_BYTES:
+                raise ValueError("body too large")
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise ValueError("short chunk")
+            chunks.append(data)
+            self.rfile.read(2)  # CRLF after each chunk
+        return b"".join(chunks)
+
+    def _dispatch_chat(self, chat_request: dict, body: bytes):
+        # Set before any branch: the responses path returns early, and the chunked
+        # body path re-enters here, so leaving this at the bottom recorded the
+        # previous request's model against the current one.
+        self._request_model = chat_request.get("model") or "unknown"
         aliased_model = MODEL_ALIASES.get(str(chat_request.get("model")))
         if aliased_model:
             chat_request["model"] = aliased_model
@@ -1131,7 +1376,6 @@ class Handler(BaseHTTPRequestHandler):
             changed = True
         if changed:
             body = json.dumps(chat_request).encode()
-        self._request_model = chat_request.get("model") or "unknown"
         self._proxy_body(body, stream)
 
 

@@ -882,8 +882,13 @@ const tok = n => {
 };
 /* Indonesian grouping uses "." for thousands, which reads as a decimal point next to
    mono figures. Thin spaces are unambiguous in a numeric table. */
+/* Thousands separators in this dashboard have to survive a hostile input: the
+   column is dense mono numerals, so "112 244" reads as two values and "5 916" as a
+   pair, and an Indonesian "." reads as a decimal point. Underscore is the only
+   familiar separator nobody misreads mid-number, and it is what code uses. Applied
+   uniformly from four digits up so the column stays one visual rhythm. */
 const num = n => n == null ? "—"
-  : Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u2009");
+  : Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "_");
 
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}}, opts));
