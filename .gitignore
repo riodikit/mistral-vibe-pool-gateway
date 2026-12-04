@@ -6,3 +6,7 @@ ui/panel_state.json
 __pycache__/
 *.pyc
 tests/__pycache__/
+
+# local plan drafts and per-session tooling state
+.hermes/
+/tmp

@@ -164,14 +164,22 @@ _CLIENT_MARKERS = (
 
 
 def client_label(handler) -> str:
-    """A short, stable label for who sent the request."""
+    """A short, stable label for who sent the request.
+
+    An explicit header wins over User-Agent sniffing. Sniffing cannot separate
+    two clients that share a library: Hermes and a bare script both arrive as
+    `python-httpx/...`, so whichever marker is listed first claims both. The
+    X-Client-Name header is self-declared and therefore unambiguous; it is
+    trusted here because this gateway listens on loopback, where the caller is
+    already the account owner.
+    """
+    declared = (handler.headers.get("X-Client-Name") or "").strip().lower()
+    if declared:
+        return declared[:24]
     agent = (handler.headers.get("User-Agent") or "").lower()
     for marker, label in _CLIENT_MARKERS:
         if marker in agent:
             return label
-    origin = (handler.headers.get("X-Client-Name") or "").strip().lower()
-    if origin:
-        return origin[:24]
     return "lain" if agent else "?"
 
 MISTRAL_CHAT_URL = "https://api.mistral.ai/v1/chat/completions"
