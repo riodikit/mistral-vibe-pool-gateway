@@ -2,6 +2,7 @@ gateway.env
 pool_state.json
 pool_state.*.tmp
 usage.db*
+ui/panel_state.json
 __pycache__/
 *.pyc
 tests/__pycache__/

@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import urllib.error
 import urllib.request
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -130,6 +131,80 @@ def service_state() -> dict:
     }
 
 
+# --------------------------------------------------- budget snapshots (cost)
+
+PANEL_STATE = Path(__file__).with_name("panel_state.json")
+
+
+def _load_panel_state() -> dict:
+    try:
+        state = json.loads(PANEL_STATE.read_text())
+        if isinstance(state, dict) and isinstance(state.get("budget_days"), dict):
+            return state
+    except Exception:
+        pass
+    return {"schema": 1, "budget_days": {}}
+
+
+def _save_panel_state(state: dict) -> None:
+    """Keep one budget reading per day. Small, atomic, and never fatal."""
+    tmp = PANEL_STATE.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
+        tmp.replace(PANEL_STATE)
+    except Exception:
+        pass
+
+
+def snapshot_budget(vibe: dict | None, api: dict | None) -> dict:
+    """Record the last quota percentage seen today.
+
+    The gateway reports cumulative percentages, not per-day spend, so the only
+    honest way to get a daily cost is to difference consecutive readings. That
+    means a day on which the panel was never opened has no reading, and its spend
+    gets folded into the next day that does — the UI says so rather than
+    pretending the numbers are exact.
+    """
+    if not isinstance(vibe, dict) or not isinstance(api, dict):
+        return {}
+    try:
+        vp = float(vibe.get("usage_percentage") or 0)
+        ap_ = float(api.get("usage_percentage") or 0)
+    except (TypeError, ValueError):
+        return {}
+
+    state = _load_panel_state()
+    days = state.setdefault("budget_days", {})
+    today = datetime.now().strftime("%Y-%m-%d")
+    days[today] = {"vibe": vp, "api": ap_}
+    # a month of daily readings is enough; keep the file bounded
+    for key in sorted(days)[:-400]:
+        days.pop(key, None)
+    _save_panel_state(state)
+    return days
+
+
+def daily_costs(snaps: dict, budgets: dict) -> dict:
+    """Turn cumulative percentages into per-day USD by differencing snapshots."""
+    out = {}
+    prev = None
+    for day in sorted(snaps):
+        cur = snaps[day]
+        if prev is None:
+            # first reading has no predecessor: report it as a baseline, not a cost
+            out[day] = {"baseline": True, "vibe": 0.0, "api": 0.0}
+        else:
+            dv = max(0.0, cur.get("vibe", 0) - prev.get("vibe", 0))
+            da = max(0.0, cur.get("api", 0) - prev.get("api", 0))
+            out[day] = {
+                "baseline": False,
+                "vibe": dv / 100.0 * budgets.get("vibe", 0),
+                "api": da / 100.0 * budgets.get("api", 0),
+            }
+        prev = cur
+    return out
+
+
 # ------------------------------------------------------------------- api routes
 
 def api_state() -> dict:
@@ -155,6 +230,37 @@ def api_state() -> dict:
         "cached_tokens": sum(int(r.get("cached_tokens") or 0) for r in today_rows),
     }
 
+    # full history, aggregated per day: the range selector filters this client-side
+    days: dict[str, dict] = {}
+    for r in rows:
+        d = r.get("day")
+        if not d:
+            continue
+        cur = days.setdefault(d, {"day": d, "requests": 0, "prompt_tokens": 0,
+                                  "completion_tokens": 0, "cached_tokens": 0,
+                                  "models": 0, "accounts": set()})
+        cur["requests"] += int(r.get("requests") or 0)
+        cur["prompt_tokens"] += int(r.get("prompt_tokens") or 0)
+        cur["completion_tokens"] += int(r.get("completion_tokens") or 0)
+        cur["cached_tokens"] += int(r.get("cached_tokens") or 0)
+        cur["models"] += 1
+        if r.get("account"):
+            cur["accounts"].add(r["account"])
+
+    budgets = {
+        "vibe": float(vibe.get("initial_budget") or 0) if isinstance(vibe, dict) else 0.0,
+        "api": float(api.get("initial_budget") or 0) if isinstance(api, dict) else 0.0,
+    }
+    snaps = snapshot_budget(vibe, api)
+    costs = daily_costs(snaps, budgets)
+
+    day_list = []
+    for d in sorted(days, reverse=True):
+        row = days[d]
+        row["accounts"] = sorted(row["accounts"])
+        row["cost"] = costs.get(d) or {"baseline": True, "vibe": 0.0, "api": 0.0}
+        day_list.append(row)
+
     model_raw = models.get("data", []) if ok_models else []
     model_list = [m for m in model_raw if isinstance(m, dict)] if isinstance(model_raw, list) else []
     env = read_env()
@@ -170,7 +276,15 @@ def api_state() -> dict:
         "service": service_state(),
         "plan": (quota.get("subscription") if ok_quota else None),
         "pools": {"vibe": vibe, "api": api},
-        "usage": {"today": today, "totals": totals_today, "rows": rows[:30]},
+        "usage": {
+            "today": today,
+            "totals": totals_today,
+            "days": day_list,
+            "span": {"first": day_list[-1]["day"] if day_list else None,
+                     "last": day_list[0]["day"] if day_list else None,
+                     "count": len(day_list)},
+            "cost_basis": "selisih persentase kuota antar snapshot harian",
+        },
         "models": {
             "count": len(model_list),
             "vision": sum(1 for m in model_list if (m.get("capabilities") or {}).get("vision")),

@@ -224,6 +224,50 @@
   .ledger .row .n{width:44px;text-align:right;font-family:var(--mono);
     font-variant-numeric:tabular-nums;font-size:12px}
 
+  /* ---------------- history table ---------------- */
+  .hist{width:100%;border-collapse:collapse;font-size:12px}
+  .hist th{text-align:left;font-size:10px;line-height:14px;font-weight:400;
+    color:var(--txt-3);padding:0 10px 8px;border-bottom:1px solid var(--hair);
+    letter-spacing:.03em;white-space:nowrap}
+  .hist th.num,.hist td.num{text-align:right;font-family:var(--mono);
+    font-variant-numeric:tabular-nums;white-space:nowrap}
+  .hist td{padding:0 10px;height:30px;border-bottom:1px solid var(--hair);
+    color:var(--txt-2)}
+  .hist td.day{font-family:var(--mono);color:var(--txt);white-space:nowrap}
+  .hist td.base{color:var(--txt-3)}
+  .hist tr:last-child td{border-bottom:0}
+  .hist tbody tr:hover td{background:var(--raise)}
+  .hist .spark{width:64px;padding:0 10px}
+  .hist .spark span{display:block;height:3px;border-radius:2px;background:var(--accent)}
+
+  /* ---------------- range segmented control ---------------- */
+  .range{display:inline-flex;gap:2px;background:var(--field);border:1px solid var(--hair);
+    border-radius:8px;padding:2px}
+  .range button{
+    all:unset;cursor:pointer;font-size:11px;line-height:14px;padding:3px 8px;
+    border-radius:6px;color:var(--txt-3);
+    transition:background-color 130ms var(--ease),color 130ms var(--ease);
+  }
+  .range button:hover{color:var(--txt-2)}
+  .range button[aria-pressed="true"]{
+    background:var(--raise);color:var(--txt);
+    box-shadow:0 1px 2px rgba(0,0,0,.18);
+  }
+  .range button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+  /* ---------------- token & cost rows ---------------- */
+  .tok-rows{display:flex;flex-direction:column}
+  .tok-row{display:grid;grid-template-columns:1fr auto;align-items:baseline;
+    gap:4px 12px;padding:7px 0;border-bottom:1px solid var(--hair)}
+  .tok-row:last-child{border-bottom:0}
+  .tok-k{font-size:11px;line-height:15px;color:var(--txt-3)}
+  .tok-v{font-family:var(--mono);font-size:15px;line-height:18px;font-weight:500;
+    font-variant-numeric:tabular-nums;text-align:right;color:var(--txt)}
+  .tok-s{grid-column:1/-1;font-family:var(--mono);font-size:10px;line-height:13px;
+    color:var(--txt-3);text-align:right}
+  .basis{font-size:10px;line-height:14px;color:var(--txt-3);margin-top:10px;
+    padding-top:8px;border-top:1px solid var(--hair)}
+
   /* ---------------- form ---------------- */
   .field{margin-bottom:14px}
   .field:last-of-type{margin-bottom:0}
@@ -506,16 +550,55 @@
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>Hari terakhir</h2>
-          <span class="meta">request</span>
-        </div>
-        <div class="ledger" id="ledger">
-          <div class="muted">memuat</div>
-        </div>
-      </section>
+      <div class="stack">
+        <section class="card" id="usage-card">
+          <div class="card-head">
+            <h2>Token &amp; biaya</h2>
+            <div class="range" id="range" role="group" aria-label="Rentang">
+              <button data-range="1" aria-pressed="false">Hari ini</button>
+              <button data-range="7" aria-pressed="true">7 hari</button>
+              <button data-range="30" aria-pressed="false">30 hari</button>
+              <button data-range="all" aria-pressed="false">Semua</button>
+            </div>
+          </div>
+
+          <div class="tok-rows">
+            <div class="tok-row">
+              <div class="tok-k">Token masuk</div>
+              <div class="tok-v" id="t-in">—</div>
+              <div class="tok-s" id="t-in-sub">—</div>
+            </div>
+            <div class="tok-row">
+              <div class="tok-k">Token keluar</div>
+              <div class="tok-v" id="t-out">—</div>
+              <div class="tok-s" id="t-out-sub">—</div>
+            </div>
+            <div class="tok-row">
+              <div class="tok-k">Cache hit</div>
+              <div class="tok-v" id="t-cache">—</div>
+              <div class="tok-s" id="t-cache-sub">—</div>
+            </div>
+            <div class="tok-row">
+              <div class="tok-k">Biaya</div>
+              <div class="tok-v" id="t-cost">—</div>
+              <div class="tok-s" id="t-cost-sub">—</div>
+            </div>
+          </div>
+
+          <div class="basis" id="cost-basis">—</div>
+        </section>
+      </div>
     </div>
+
+    <section class="card" id="history">
+      <div class="card-head">
+        <h2>Hari terakhir</h2>
+        <span class="meta" id="hist-meta">—</span>
+      </div>
+      <div class="ledger" id="ledger">
+        <div class="muted">memuat</div>
+      </div>
+    </section>
 
     <div class="split-cfg">
       <div class="stack" id="konfigurasi">
@@ -671,7 +754,10 @@ const tok = n => {
   if (n >= 1e3) return Math.round(n / 1e3) + "k";
   return String(n);
 };
-const num = n => n == null ? "—" : n.toLocaleString("id-ID");
+/* Indonesian grouping uses "." for thousands, which reads as a decimal point next to
+   mono figures. Thin spaces are unambiguous in a numeric table. */
+const num = n => n == null ? "—"
+  : Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u2009");
 
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}}, opts));
@@ -1179,40 +1265,160 @@ function renderState(s) {
   if (document.activeElement !== $("#i-port")) $("#i-port").value = s.config?.port || "";
   $("#sw-attr").setAttribute("aria-checked", s.config?.attribution ? "true" : "false");
 
-  /* ledger — /usage returns one row per day AND per model, so aggregate */
+  /* ledger -- full-width history table, filtered by the range selector */
+  renderHistory(s);
+}
+
+/* ==================================================================
+   RANGE + TOKENS + COST
+   The gateway only knows four days of history, so the selector filters
+   what actually exists rather than faking empty buckets. Cost comes from
+   differencing daily quota snapshots — no invented per-token pricing.
+   ================================================================== */
+let RANGE = "7";
+let LAST_STATE = null;
+
+const dayStamp = d => new Date(d + "T00:00:00").getTime();
+const money = n => n >= 1 ? "$" + n.toFixed(2) : "$" + n.toFixed(n < 0.01 ? 4 : 3);
+
+function daysInRange(all){
+  if (!all.length) return [];
+  if (RANGE === "all") return all;
+  const n = parseInt(RANGE, 10);
+  if (!Number.isFinite(n)) return all;
+  const newest = Math.max(...all.map(r => dayStamp(r.day)));
+  const cutoff = newest - (n - 1) * 86400000;
+  return all.filter(r => dayStamp(r.day) >= cutoff);
+}
+
+function renderHistory(s){
+  LAST_STATE = s;
+  const all = s.usage?.days || [];
+  const rows = daysInRange(all);
+
+  /* --- totals for the selected range --- */
+  const t = rows.reduce((a, r) => {
+    a.requests += r.requests || 0;
+    a.in += r.prompt_tokens || 0;
+    a.out += r.completion_tokens || 0;
+    a.cache += r.cached_tokens || 0;
+    a.costVibe += r.cost?.vibe || 0;
+    a.costApi += r.cost?.api || 0;
+    if (!r.cost?.baseline) a.costDays += 1;
+    return a;
+  }, {requests: 0, in: 0, out: 0, cache: 0, costVibe: 0, costApi: 0, costDays: 0});
+
+  const cacheRate = t.in ? (t.cache / t.in * 100) : 0;
+  const outRatio = t.in ? (t.out / t.in * 100) : 0;
+
+  $("#t-in").textContent = tok(t.in);
+  $("#t-in-sub").textContent = num(t.in) + " token · " + num(t.requests) + " request";
+  $("#t-out").textContent = tok(t.out);
+  $("#t-out-sub").textContent = num(t.out) + " token · " + outRatio.toFixed(1) + "% dari masuk";
+  $("#t-cache").textContent = t.in ? cacheRate.toFixed(0) + "%" : "—";
+  $("#t-cache-sub").textContent = tok(t.cache) + " token dihemat dari cache";
+
+  const cost = t.costVibe + t.costApi;
+  const pools = s.pools || {};
+  const vibe = pools.vibe, api = pools.api;
+  const monthVibe = vibe ? (vibe.usage_percentage / 100) * vibe.initial_budget : null;
+  const monthApi = api ? (api.usage_percentage / 100) * api.initial_budget : null;
+  const monthTotal = (monthVibe || 0) + (monthApi || 0);
+
+  if (monthTotal > 0){
+    /* month-to-date is exact: it comes straight from the quota percentage, no
+       differencing involved, so it is the number worth showing largest. */
+    $("#t-cost").textContent = money(monthTotal);
+    $("#t-cost-sub").textContent = "bulan ini · vibe " + money(monthVibe || 0)
+      + " + api " + money(monthApi || 0);
+  } else {
+    $("#t-cost").textContent = t.costDays ? money(cost) : "—";
+    $("#t-cost-sub").textContent = t.costDays ? "rentang ini" : "belum ada data";
+  }
+
+  const span = s.usage?.span || {};
+  const perRange = t.costDays
+    ? " Rentang ini " + money(cost) + " dari " + t.costDays + " hari terukur."
+    : "";
+  $("#cost-basis").textContent = step0(
+    "Bulan ini eksak dari persentase kuota. Biaya per hari dihitung dari selisih "
+    + "snapshot harian, bukan harga per token." + perRange);
+
+  /* --- the table --- */
+  const meta = $("#hist-meta");
+  if (meta) {
+    meta.textContent = rows.length + " hari · " + (span.first || "—") + " → " + (span.last || "—");
+  }
+
   const led = $("#ledger");
   led.replaceChildren();
-
-  const byDay = new Map();
-  for (const r of (s.usage?.rows || [])) {
-    const d = r.day;
-    if (!d) continue;
-    const cur = byDay.get(d) || {requests: 0, tokens: 0};
-    cur.requests += r.requests || 0;
-    cur.tokens += (r.prompt_tokens || 0) + (r.completion_tokens || 0);
-    byDay.set(d, cur);
+  if (!rows.length){
+    led.append(el("div", "muted", "belum ada data untuk rentang ini"));
+    return;
   }
-  const days = [...byDay.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 8);
 
-  if (!days.length) {
-    led.append(el("div", "muted", "belum ada data"));
-  } else {
-    const max = Math.max(...days.map(([, v]) => v.requests), 1);
-    for (const [day, v] of days) {
-      const row = el("div", "row");
-      row.append(el("span", "lbl", day.slice(5)));
-      const bar = el("span", "bar");
-      const fill = el("i");
-      fill.style.width = Math.max(2, v.requests / max * 100) + "%";
-      bar.append(fill);
-      row.append(bar);
-      const n = el("span", "n", num(v.requests));
-      n.title = tok(v.tokens) + " token";
-      row.append(n);
-      led.append(row);
+  const maxReq = Math.max(...rows.map(r => r.requests || 0), 1);
+  /* An all-dash cost column reads as broken rather than as "not measured yet",
+     so it only appears once at least one day has a real difference. */
+  const hasCost = rows.some(r => r.cost && !r.cost.baseline);
+
+  const table = el("table", "hist");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  const cols = [["Tanggal",""],["Req","num"],["Masuk","num"],["Keluar","num"],["Cache","num"]];
+  if (hasCost) cols.push(["Biaya","num"]);
+  cols.push(["","spark"]);
+  for (const [label, cls] of cols){
+    hr.append(el("th", cls || null, label));
+  }
+  thead.append(hr);
+  table.append(thead);
+
+  const tb = document.createElement("tbody");
+  for (const r of rows){
+    const tr = document.createElement("tr");
+    tr.append(el("td", "day", r.day.slice(5)));
+
+    const req = el("td", "num", num(r.requests));
+    tr.append(req);
+    tr.append(el("td", "num", tok(r.prompt_tokens)));
+    tr.append(el("td", "num", tok(r.completion_tokens)));
+    tr.append(el("td", "num", r.prompt_tokens
+      ? Math.round((r.cached_tokens || 0) / r.prompt_tokens * 100) + "%" : "—"));
+
+    const c = r.cost || {};
+    const tot = (c.vibe || 0) + (c.api || 0);
+    if (hasCost){
+      const costCell = el("td", "num" + (c.baseline ? " base" : ""),
+        c.baseline ? "—" : money(tot));
+      if (c.baseline) costCell.title = "snapshot pertama, tidak ada pembanding";
+      else costCell.title = "vibe " + money(c.vibe) + " · api " + money(c.api);
+      tr.append(costCell);
     }
+
+    const spark = el("td", "spark");
+    const bar = el("span");
+    bar.style.width = Math.max(2, (r.requests || 0) / maxReq * 100) + "%";
+    spark.append(bar);
+    tr.append(spark);
+
+    tb.append(tr);
   }
+  table.append(tb);
+  led.append(table);
 }
+
+/* keep the visible basis text on one line even when it wraps awkwardly */
+const step0 = s => s.replace(/\s+/g, " ").trim();
+
+document.addEventListener("click", e => {
+  const r = e.target.closest("#range button");
+  if (!r) return;
+  RANGE = r.dataset.range;
+  document.querySelectorAll("#range button").forEach(b =>
+    b.setAttribute("aria-pressed", b === r ? "true" : "false"));
+  if (LAST_STATE) renderHistory(LAST_STATE);
+});
 
 function renderModels(list) {
   const tb = $("#model-body");
