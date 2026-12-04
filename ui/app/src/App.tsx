@@ -18,7 +18,9 @@ export default function App() {
   const [section, setSection] = useState<SectionId>("ringkasan")
   const [state, setState] = useState<State | null>(null)
   const [models, setModels] = useState<Model[]>([])
+  const [modelsLoading, setModelsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [modelsError, setModelsError] = useState<string | null>(null)
   const [loadedAt, setLoadedAt] = useState<Date | null>(null)
   const [range, setRange] = useState<Range>("7")
   const [notice, setNotice] = useState<string | null>(null)
@@ -43,8 +45,12 @@ export default function App() {
       try {
         const m = await api.models()
         if (m.models) setModels(m.models)
-      } catch {
-        /* the model list failing must not blank the dashboard */
+      } catch (err) {
+        /* the model list failing must not blank the dashboard, but the card has
+           to say so rather than claim the search found nothing */
+        setModelsError((err as Error).message)
+      } finally {
+        setModelsLoading(false)
       }
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : (err as Error).message)
@@ -299,7 +305,17 @@ export default function App() {
                 <h2 id="model-h">Model</h2>
                 <span className="meta">{state.models.count} model</span>
               </div>
-              <ModelCard models={models} theme={theme} contextMax={state.models.context_max} />
+              <ModelCard
+                models={models}
+                theme={theme}
+                contextMax={state.models.context_max}
+                loading={modelsLoading}
+              />
+              {modelsError && (
+                <p className="muted mt" role="status">
+                  Daftar model gagal dimuat: {modelsError}
+                </p>
+              )}
             </section>
 
             <div id="request">

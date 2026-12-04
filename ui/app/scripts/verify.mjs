@@ -294,6 +294,33 @@ try {
     await page.mouse.move(0, 0)
   }
 
+  // ---- the model list must be populated, and an empty filter must say the truth
+  const modelRows = await page.locator("#model tbody tr").count()
+  const modelText = await page.locator("#model").innerText()
+  check(modelRows > 5, "model table is populated", `${modelRows} rows`)
+  check(
+    !modelText.includes("Tidak ada hasil") && !modelText.includes("Memuat"),
+    "model card does not claim an empty search once loaded",
+  )
+
+  // a filter that matches nothing must say so, and say it differently
+  await page.locator("#model-filter").fill("zzzz-no-such-model")
+  await page.waitForFunction(
+    () => {
+      const card = document.querySelector("#model")
+      return card?.textContent?.includes("Tidak ada model yang cocok") ?? false
+    },
+    undefined,
+    { timeout: 5000 },
+  ).catch(() => {})
+  const filtered = await page.locator("#model").innerText()
+  check(
+    filtered.includes("Tidak ada model yang cocok"),
+    "empty filter result is named as a filter result",
+  )
+  await page.locator("#model-filter").fill("")
+  await page.waitForTimeout(250)
+
   // ---- the attribution test must be runnable once the model list arrives.
   // (The select was seeded from props at mount, so on a fresh load it stayed
   // empty and the button stayed disabled forever.)

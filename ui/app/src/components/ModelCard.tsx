@@ -49,10 +49,14 @@ export function ModelCard({
   models,
   theme,
   contextMax,
+  loading,
 }: {
   models: Model[]
   theme: "dark" | "light"
   contextMax: number
+  /** /api/models has not answered yet. Telling the reader "Tidak ada hasil"
+   * before the list arrives is a lie about their filter. */
+  loading: boolean
 }) {
   const [filter, setFilter] = useState("")
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -219,7 +223,11 @@ export function ModelCard({
             {shown.length === 0 && (
               <tr>
                 <td colSpan={3} className="empty">
-                  Tidak ada hasil.
+                  {loading
+                    ? "Memuat daftar model…"
+                    : models.length === 0
+                      ? "Daftar model tidak terbaca dari gateway."
+                      : "Tidak ada model yang cocok dengan pencarian."}
                 </td>
               </tr>
             )}
