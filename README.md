@@ -14,6 +14,8 @@ It uses the same key the official [Mistral Vibe CLI](https://github.com/mistrala
 > Symptom-first fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 > Reading the probe output: [docs/BILLING-PROBE.md](docs/BILLING-PROBE.md).
 > Prefer clicking to typing? Local web control panel: [docs/PANEL.md](docs/PANEL.md).
+> The panel ships two front ends that talk to the same API: the classic single file at
+> `/` and a React one at `/app` ([docs/PANEL-REACT.md](docs/PANEL-REACT.md)).
 
 ## Setup
 

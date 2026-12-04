@@ -8,6 +8,22 @@ Changelog conventions:
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- A second panel front end at `http://127.0.0.1:8789/app`, built with React and TypeScript. It shows the same budgets, feed, models and attribution test as the original page at `/`, which is unchanged and still the default. See `docs/PANEL-REACT.md`.
+- The panel's JSON API now has contract tests (`tests/test_panel_api.py`), so a second client cannot silently drift from the server.
+
+### Fixed
+
+- **Rotating the gateway key no longer loses the new key.** The endpoint used to return a masked value, so the only moment the key existed it was thrown away and every client had to be re-keyed blind. It now returns the key once; the panel shows it in a copyable box and warns that it will not be shown again.
+- **The panel's write endpoints refuse requests from other websites.** A bare form POST — no body, no content type, any origin — used to be accepted, so any page you had open could restart the service or rewrite `gateway.env`. A write now needs `Content-Type: application/json`, a non-empty JSON object, and a same-origin request.
+- Requests addressed to a public host name while the panel is bound to loopback are refused, which closes DNS rebinding.
+- `?limit=` on the request feed is clamped, so an oversized value cannot make the panel copy the whole in-memory list on every poll.
+- Self-hosted fonts are allowed by the Content Security Policy (`font-src 'self'`); without it a browser blocks them.
+- The panel documentation described endpoints the server no longer behaved like; it now matches.
+
 ## [1.0.7] - 2026-11-15
 
 ### Added
