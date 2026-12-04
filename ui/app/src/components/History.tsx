@@ -146,9 +146,11 @@ export function History({ state, range, onGotoConfig }: HistoryProps) {
                   Biaya
                 </th>
               )}
-              <th scope="col" className="spark">
-                <span className="sr-only">Relatif</span>
-              </th>
+              {/* aria-label instead of an .sr-only span: an absolutely
+                  positioned child of a table cell escapes the cell's containing
+                  block in Blink/WebKit, lands on <body>, and pushed the document
+                  18px wide on a 390px screen. */}
+              <th scope="col" className="spark" aria-label="Relatif" />
             </tr>
           </thead>
           <tbody>
