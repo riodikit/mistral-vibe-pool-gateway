@@ -158,12 +158,17 @@ tests/
   diffs become noisy; nothing else has to change.
 - **No router.** The rail scrolls; it does not change the URL. One screen, one
   scroll, same as the classic panel.
-- **The classic panel still has the old UI bugs** in its own JavaScript: the
-  fallback rainbow, the period label reading `reset_at` instead of the period, the
-  cost card ignoring the range selector, `.crit` not existing, `#i-filter` without
-  a label, the 36x14 range buttons, the 8px rail caption. The Python fixes (CSRF,
-  Host pinning, raw key rotation, limit clamp, font-src) reach it automatically
-  because they live in `server.py`. The rest is untouched on purpose: porting them
-  would mean maintaining two front ends for the same screen.
+- **The classic panel got the correctness fixes, not the visual ones.** Both front
+  ends now agree on what the numbers mean: the fallback bar reveals the reading
+  instead of squeezing a rainbow into it, the period label names the period rather
+  than its reset date, the cost figure follows the range selector, a drained API
+  pool says "habis", the search box has an accessible name, and typing in the
+  filter no longer re-fetches the model list or resets the test model. Still
+  untouched there: the 8px rail caption, the 36x14 range buttons, the missing
+  `color-scheme`, and the unloaded `Inter`/`JetBrains Mono`. Those are the visible
+  changes and they live in `/app` only, on purpose — one screen, one owner.
+
+`npm run verify:classic` and `npm run verify:fallback` gate the classic page, and
+`npm run check` runs all three suites.
 - **`/app` is not linked from `/`** and `/` is not linked from `/app`. Adding a
   link either way is a one-line change once a preference is decided.

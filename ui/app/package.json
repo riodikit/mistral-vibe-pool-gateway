@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --port 5175",
     "verify": "node scripts/verify.mjs",
-    "check": "tsc -b && vite build && node scripts/verify.mjs http://127.0.0.1:8792"
+    "check": "tsc -b && vite build && node scripts/verify.mjs http://127.0.0.1:8789 && node scripts/verify-classic.mjs http://127.0.0.1:8789 && node scripts/verify-fallback.mjs http://127.0.0.1:8789",
+    "verify:classic": "node scripts/verify-classic.mjs",
+    "verify:fallback": "node scripts/verify-fallback.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
