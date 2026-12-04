@@ -3,367 +3,592 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pool Panel — Mistral Vibe</title>
+<title>Pool Panel</title>
 <style>
   :root{
-    --bg:#08090c; --panel:#0e1016; --panel-2:#12151d; --line:#1e222d;
-    --txt:#e8eaf0; --dim:#8b93a7; --dim-2:#5d6478;
-    --accent:#6d7dff; --ok:#3ddc97; --warn:#ffb454; --bad:#ff5d6c;
-    --r:14px;
+    /* graphite ramp, barely cool — instrument housing */
+    --deep:#0f0f10;
+    --bg:#141415;
+    --card:#19191b;
+    --raise:#232325;
+    --hair:rgba(237,237,237,.08);
+    --hair-2:rgba(237,237,237,.14);
+    --txt:#ededed;
+    --txt-2:#a1a1a6;
+    --txt-3:#85858b;
+    /* brass — the single accent, from the ledger world */
+    --accent:#c8a24a;
+    --accent-ink:#1a1611;
+    --ok:#4cc38a;
+    --bad:#e5484d;
+    --sans:Inter,"Segoe UI",system-ui,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --ease:cubic-bezier(.22,1,.36,1);
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%}
   body{
-    background:var(--bg); color:var(--txt);
-    font-family:ui-sans-serif,-apple-system,"Segoe UI",Inter,system-ui,sans-serif;
-    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
-    padding:28px 22px 60px; max-width:1180px; margin:0 auto;
+    background:var(--bg);color:var(--txt);
+    font-family:var(--sans);font-size:14px;line-height:20px;
+    -webkit-font-smoothing:antialiased;
+    display:grid;grid-template-columns:260px 1fr;min-height:100vh;
   }
-  .mono{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,monospace}
 
-  /* ---------- header ---------- */
-  header{display:flex;align-items:center;gap:14px;margin-bottom:26px;flex-wrap:wrap}
-  .logo{width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;
-    display:grid;place-items:center;font-weight:600;font-size:15px;letter-spacing:-.03em}
-  h1{font-size:17px;font-weight:600;letter-spacing:-.02em}
-  header .sub{color:var(--dim);font-size:12.5px}
-  .spacer{flex:1}
-  .pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;
-    border:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--dim)}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim-2)}
-  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.14)}
-  .dot.off{background:var(--bad);box-shadow:0 0 0 3px rgba(255,93,108,.14)}
-
-  /* ---------- layout ---------- */
-  .grid{display:grid;gap:16px}
-  .g2{grid-template-columns:1fr 1fr}
-  .g3{grid-template-columns:repeat(3,1fr)}
-  @media(max-width:820px){.g2,.g3{grid-template-columns:1fr}}
-
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
-    padding:18px 18px 16px;transition:border-color .18s ease}
-  .card:hover{border-color:#2a3040}
-  .card h2{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
-    color:var(--dim-2);margin-bottom:14px}
-
-  /* ---------- budget ---------- */
-  .pool-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:9px}
-  .pool-name{font-size:13.5px;font-weight:500}
-  .pool-name .tag{font-size:11px;color:var(--dim-2);margin-left:6px;font-weight:400}
-  .pool-amt{font-size:12.5px;color:var(--dim)}
-  .bar{height:7px;border-radius:99px;background:#171b25;overflow:hidden;position:relative}
-  .bar>i{display:block;height:100%;border-radius:99px;transition:width .5s cubic-bezier(.4,0,.2,1)}
-  .bar.vibe>i{background:linear-gradient(90deg,#4f5bd5,#6d7dff)}
-  .bar.api>i{background:linear-gradient(90deg,#c2861f,#ffb454)}
-  .bar.api.danger>i{background:linear-gradient(90deg,#c93b48,#ff5d6c)}
-  .pct{font-size:22px;font-weight:600;letter-spacing:-.03em;margin-top:10px}
-  .pct small{font-size:12px;font-weight:400;color:var(--dim-2);letter-spacing:0}
-
-  /* ---------- stats ---------- */
-  .stat{padding:13px 0;border-bottom:1px solid var(--line)}
-  .stat:last-child{border-bottom:none;padding-bottom:0}
-  .stat .k{font-size:12px;color:var(--dim-2)}
-  .stat .v{font-size:16px;font-weight:500;letter-spacing:-.01em;margin-top:2px}
-
-  /* ---------- buttons ---------- */
-  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
-  button{
-    font:inherit;font-size:13px;font-weight:500;color:var(--txt);
-    background:var(--panel-2);border:1px solid var(--line);border-radius:9px;
-    padding:8px 14px;cursor:pointer;transition:.16s ease;
+  /* ---------------- sidebar ---------------- */
+  aside{
+    background:var(--deep);border-right:1px solid var(--hair);
+    padding:20px 16px;display:flex;flex-direction:column;gap:32px;
+    position:sticky;top:0;height:100vh;
   }
-  button:hover:not(:disabled){background:#181c27;border-color:#2f3648;color:#fff}
-  button:active:not(:disabled){transform:translateY(.5px)}
-  button:disabled{opacity:.45;cursor:not-allowed}
-  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button.primary:hover:not(:disabled){background:#5b6cf5;border-color:#5b6cf5}
-  button.ghost-danger:hover:not(:disabled){border-color:#4a2530;color:#ff8b96;background:#1a1114}
-
-  /* ---------- form ---------- */
-  label.f{display:block;font-size:12px;color:var(--dim-2);margin:0 0 6px}
-  input[type=text],input[type=number],input[type=password],select{
-    font:inherit;font-size:13px;width:100%;color:var(--txt);background:#0a0c11;
-    border:1px solid var(--line);border-radius:9px;padding:9px 11px;outline:none;
-    transition:border-color .16s ease
+  .brand{display:flex;align-items:center;gap:10px;padding:0 8px}
+  .brand .mark{
+    width:24px;height:24px;border-radius:6px;background:var(--raise);
+    border:1px solid var(--hair-2);display:grid;place-items:center;
+    font-family:var(--mono);font-size:11px;font-weight:500;color:var(--accent);
   }
-  input:focus,select:focus{border-color:var(--accent)}
-  .field{margin-bottom:13px}
+  .brand .name{font-size:15px;font-weight:500;letter-spacing:-.01em}
 
-  /* toggle */
-  .toggle{display:flex;align-items:center;justify-content:space-between;gap:14px;
-    padding:11px 0;border-top:1px solid var(--line)}
-  .toggle .t{font-size:13px}
-  .toggle .d{font-size:11.5px;color:var(--dim-2);margin-top:2px}
-  .sw{position:relative;width:38px;height:21px;border-radius:99px;background:#242938;
-    border:1px solid var(--line);cursor:pointer;flex-shrink:0;transition:.18s}
-  .sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;
-    border-radius:50%;background:#6a7186;transition:.18s}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .nav .label{font-size:12px;color:var(--txt-3);padding:0 8px;margin-bottom:8px}
+  .nav button{
+    all:unset;display:flex;align-items:center;gap:10px;
+    height:34px;padding:0 8px;border-radius:8px;cursor:pointer;
+    color:var(--txt-2);font-size:14px;
+    transition:background-color 140ms var(--ease),color 140ms var(--ease);
+  }
+  .nav button:hover{background:var(--raise);color:var(--txt)}
+  .nav button[aria-current="true"]{
+    background:var(--raise);color:var(--txt);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.10);
+  }
+  .nav button svg{width:16px;height:16px;flex:0 0 16px;stroke:currentColor;stroke-width:1.5;fill:none}
+  .nav button[aria-current="true"] svg{color:var(--accent)}
+  .nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:12px;padding:0 8px}
+  .status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt-2)}
+  .status .dot{width:6px;height:6px;border-radius:50%;background:var(--txt-3);flex:0 0 6px}
+  .status .dot.on{background:var(--ok)}
+  .status .dot.off{background:var(--bad)}
+  .side-foot .base{font-size:11px;color:var(--txt-3);font-family:var(--mono);word-break:break-all}
+
+  /* ---------------- main ---------------- */
+  main{padding:0 0 64px;min-width:0}
+  .page-head{
+    height:56px;display:flex;align-items:center;gap:16px;
+    padding:0 28px;border-bottom:1px solid var(--hair);
+    position:sticky;top:0;background:var(--bg);z-index:5;
+  }
+  .page-head h1{font-size:15px;font-weight:500;letter-spacing:-.01em}
+  .page-head .period{font-size:13px;color:var(--txt-3);font-family:var(--mono)}
+  .page-head .spacer{flex:1}
+
+  .content{padding:24px 28px 0;max-width:1440px;display:flex;flex-direction:column;gap:16px}
+  section{animation:rise 320ms var(--ease) both}
+  section:nth-child(2){animation-delay:40ms}
+  section:nth-child(3){animation-delay:80ms}
+  section:nth-child(4){animation-delay:120ms}
+  @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  /* ---------------- cards ---------------- */
+  .card{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:20px}
+  .card-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .card-head h2{font-size:13px;font-weight:500;color:var(--txt-2)}
+  .card-head .meta{font-size:12px;color:var(--txt-3);font-family:var(--mono)}
+
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .stat{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:16px 20px}
+  .stat .k{font-size:12px;color:var(--txt-3);margin-bottom:8px}
+  .stat .v{font-size:28px;line-height:1;font-weight:500;letter-spacing:-.02em;
+    font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .stat .sub{font-size:12px;color:var(--txt-3);margin-top:8px;font-family:var(--mono)}
+
+  /* ---------------- gauges: the moment ---------------- */
+  .split{display:grid;grid-template-columns:1.9fr 1fr;gap:16px;align-items:start}
+  .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+  /* config row: the form needs the wider column, the test card the narrow one */
+  .split-cfg{display:grid;grid-template-columns:1.45fr 1fr;gap:16px;align-items:start}
+  .split-cfg > .stack{order:1}
+  .split-cfg > section{order:2}
+  @media(max-width:1100px){.split-cfg{grid-template-columns:1fr}}
+  .gauge + .gauge{margin-top:20px;padding-top:20px;border-top:1px solid var(--hair)}
+  .gauge-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .gauge-name{font-size:14px;font-weight:500}
+  .gauge-name .tag{font-size:12px;font-weight:400;color:var(--txt-3);margin-left:8px;font-family:var(--mono)}
+  .gauge-read{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .gauge-read .big{font-size:28px;line-height:1;font-weight:500;letter-spacing:-.02em}
+  .gauge-read .of{font-size:12px;color:var(--txt-3);margin-top:6px}
+
+  /* calibrated scale: the signature detail */
+  .scale{margin-top:16px;position:relative}
+  .ticks{display:flex;justify-content:space-between;align-items:flex-end;height:9px;margin-bottom:4px}
+  .ticks i{display:block;width:1px;height:4px;background:var(--hair-2)}
+  .ticks i.major{height:9px;background:rgba(237,237,237,.22)}
+  .track{height:6px;border-radius:3px;background:var(--raise);overflow:hidden;position:relative}
+  .track > b{display:block;height:100%;border-radius:3px;transition:width 420ms var(--ease)}
+  .track > b.vibe{background:var(--accent)}
+  .track > b.api{background:var(--txt-2)}
+  .track > b.api.crit{background:var(--bad)}
+  .thresh{position:absolute;top:-4px;bottom:-4px;width:1px;background:rgba(237,237,237,.3)}
+  .scale-labels{display:flex;justify-content:space-between;margin-top:6px;
+    font-family:var(--mono);font-size:11px;color:var(--txt-3)}
+
+  /* ranked list, deliberately not a second chart */
+  .ledger{display:flex;flex-direction:column}
+  .ledger .row{display:flex;align-items:center;gap:12px;height:36px;
+    border-bottom:1px solid var(--hair);font-size:13px}
+  .ledger .row:last-child{border-bottom:0}
+  .ledger .row .lbl{width:48px;font-size:12px;color:var(--txt-3);font-family:var(--mono)}
+  .ledger .row .bar{flex:1;height:3px;border-radius:2px;background:var(--raise);overflow:hidden}
+  .ledger .row .bar i{display:block;height:100%;background:var(--txt-2);border-radius:2px}
+  .ledger .row .n{width:48px;text-align:right;font-family:var(--mono);
+    font-variant-numeric:tabular-nums;font-size:13px;color:var(--txt)}
+
+  /* ---------------- form ---------------- */
+  .two{display:grid;grid-template-columns:1fr 1.35fr;gap:16px;align-items:start}
+  .field{margin-bottom:16px}
+  .field:last-of-type{margin-bottom:0}
+  .field label{display:block;font-size:12px;color:var(--txt-3);margin-bottom:6px}
+  .field .hint{font-size:12px;color:var(--txt-3);margin-top:6px;line-height:16px}
+  input[type=text],input[type=number],select{
+    font-family:var(--mono);font-size:13px;width:100%;color:var(--txt);
+    background:var(--bg);border:1px solid var(--hair-2);border-radius:8px;
+    height:36px;padding:0 12px;outline:none;
+    transition:border-color 140ms var(--ease),background-color 140ms var(--ease);
+  }
+  input[type=text]:focus,input[type=number]:focus,select:focus{
+    border-color:var(--accent);background:var(--card);
+  }
+  input::placeholder{color:var(--txt-3);font-family:var(--sans)}
+  select{appearance:none;padding-right:32px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2385858b' stroke-width='1.5'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat:no-repeat;background-position:right 10px center}
+
+  .toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:12px 0;border-top:1px solid var(--hair)}
+  .toggle .t{font-size:13px;color:var(--txt)}
+  .toggle .d{font-size:12px;color:var(--txt-3);margin-top:2px}
+  .sw{position:relative;width:34px;height:20px;border-radius:10px;background:var(--raise);
+    border:1px solid var(--hair-2);cursor:pointer;flex:0 0 34px;
+    transition:background-color 140ms var(--ease),border-color 140ms var(--ease)}
+  .sw::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;
+    border-radius:50%;background:var(--txt-3);
+    transition:transform 140ms var(--ease),background-color 140ms var(--ease)}
   .sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
-  .sw[aria-checked=true]::after{left:19px;background:#fff}
+  .sw[aria-checked=true]::after{transform:translateX(14px);background:var(--accent-ink)}
+  .sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-  /* ---------- table ---------- */
+  /* ---------------- buttons ---------------- */
+  .row-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{
+    font-family:var(--sans);font-size:13px;font-weight:500;color:var(--txt);
+    background:var(--raise);border:1px solid var(--hair-2);border-radius:8px;
+    height:32px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;
+    transition:background-color 140ms var(--ease),border-color 140ms var(--ease),
+               color 140ms var(--ease),transform 100ms var(--ease);
+  }
+  button svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.5;fill:none}
+  button:hover:not(:disabled){background:#2b2b2e;color:#fff}
+  button:active:not(:disabled){transform:scale(.98)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--txt);border-color:var(--txt);color:var(--bg)}
+  button.primary:hover:not(:disabled){background:#fff;border-color:#fff;color:var(--bg)}
+  button.danger:hover:not(:disabled){color:var(--bad);border-color:rgba(229,72,77,.35)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ---------------- readout ---------------- */
+  .readout{background:var(--bg);border:1px solid var(--hair);border-radius:8px;
+    padding:12px;font-family:var(--mono);font-size:12px;line-height:20px;
+    white-space:pre-wrap;word-break:break-word;color:var(--txt-2);max-height:230px;overflow:auto}
+  .verdict-line{display:flex;align-items:center;gap:8px;font-size:13px;
+    padding:10px 12px;border-radius:8px;background:var(--raise);
+    border:1px solid var(--hair);margin-bottom:12px}
+  .verdict-line .tag{font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:4px;
+    background:var(--bg);color:var(--txt-2);border:1px solid var(--hair-2)}
+  .verdict-line[data-v="vibe"] .tag{color:var(--accent);border-color:rgba(200,162,74,.35)}
+  .verdict-line[data-v="api"] .tag,
+  .verdict-line[data-v="error"] .tag{color:var(--bad);border-color:rgba(229,72,77,.35)}
+
+  /* ---------------- table ---------------- */
+  .tbl-wrap{overflow-x:auto}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.05em;
-    text-transform:uppercase;color:var(--dim-2);padding:0 10px 9px;border-bottom:1px solid var(--line)}
-  td{padding:9px 10px;border-bottom:1px solid #14171f}
-  tr:last-child td{border-bottom:none}
-  td.num{text-align:right;font-variant-numeric:tabular-nums}
-  .chip{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:5px;
-    background:#1a1f2b;color:var(--dim);border:1px solid var(--line)}
+  th{text-align:left;font-size:12px;font-weight:400;color:var(--txt-3);
+    padding:0 12px 8px;border-bottom:1px solid var(--hair);white-space:nowrap}
+  th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+  td{padding:0 12px;height:36px;border-bottom:1px solid var(--hair);color:var(--txt-2)}
+  td.id{font-family:var(--mono);color:var(--txt)}
+  tr:last-child td{border-bottom:0}
+  tr:hover td{background:#1d1d1f}
+  .cap{font-size:12px;color:var(--txt-3)}
+  .scroll{max-height:340px;overflow-y:auto}
 
-  /* ---------- log ---------- */
-  .log{background:#07080b;border:1px solid var(--line);border-radius:10px;
-    padding:12px 13px;font-size:12px;max-height:190px;overflow:auto;
-    white-space:pre-wrap;word-break:break-word;color:var(--dim)}
-  .log .ok{color:var(--ok)} .log .bad{color:var(--bad)} .log .warn{color:var(--warn)}
-  .log .time{color:var(--dim-2)}
-
-  .verdict{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;
-    background:var(--panel-2);border:1px solid var(--line);margin-top:13px;font-size:13px}
-  .verdict.vibe{border-color:#1d4436;background:#0c1a16}
-  .verdict.api{border-color:#4a2530;background:#1a1013}
-  .verdict.mixed{border-color:#4a3a1d;background:#1a1610}
-
-  .muted{color:var(--dim-2);font-size:12px}
+  .muted{color:var(--txt-3);font-size:12px}
   .hidden{display:none!important}
-  .mt{margin-top:14px}
+  .mt16{margin-top:16px}
+  .sep-top{margin-top:16px;padding-top:16px;border-top:1px solid var(--hair)}
+
+  /* ---------------- responsive ---------------- */
+  @media(max-width:1100px){
+    .stats{grid-template-columns:repeat(2,1fr)}
+    .split,.two{grid-template-columns:1fr}
+  }
+  @media(max-width:760px){
+    body{grid-template-columns:1fr}
+    aside{position:static;height:auto;flex-direction:row;align-items:center;gap:16px;
+      padding:12px 16px;border-right:0;border-bottom:1px solid var(--hair);overflow-x:auto}
+    .brand{padding:0}
+    .nav{flex-direction:row;gap:0}
+    .nav .label{display:none}
+    .nav button{height:32px;padding:0 10px;white-space:nowrap}
+    .side-foot{margin:0 0 0 auto;flex-direction:row;align-items:center;gap:12px;padding:0}
+    .side-foot .base{display:none}
+    .content{padding:16px 16px 48px}
+    .page-head{padding:0 16px}
+    .stats{grid-template-columns:1fr}
+    .stat .v{font-size:24px}
+  }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="logo">M</div>
-  <div>
-    <h1>Pool Panel</h1>
-    <div class="sub">Mistral Vibe gateway · control &amp; monitoring</div>
+<aside>
+  <div class="brand">
+    <div class="mark">M</div>
+    <div class="name">Pool Panel</div>
   </div>
-  <div class="spacer"></div>
-  <span class="pill"><span class="dot" id="d-gw"></span><span id="t-gw">gateway…</span></span>
-  <span class="pill"><span class="dot" id="d-svc"></span><span id="t-svc">service…</span></span>
-  <button id="b-refresh" title="Muat ulang data">Refresh</button>
-</header>
 
-<div class="grid g2" style="margin-bottom:16px">
-  <!-- pools -->
-  <div class="card">
-    <h2>Budget bulan ini</h2>
+  <nav class="nav" aria-label="Bagian">
+    <div class="label">Panel</div>
+    <button data-jump="ringkasan" aria-current="true">
+      <svg viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
+      Ringkasan
+    </button>
+    <button data-jump="konfigurasi">
+      <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg>
+      Konfigurasi
+    </button>
+    <button data-jump="model">
+      <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg>
+      Model
+    </button>
+  </nav>
 
-    <div style="margin-bottom:20px">
-      <div class="pool-head">
-        <div class="pool-name">Vibe pool <span class="tag">$150 · EDU</span></div>
-        <div class="pool-amt" id="vibe-amt">—</div>
+  <div class="side-foot">
+    <div class="status"><span class="dot" id="d-gw"></span><span id="t-gw">gateway</span></div>
+    <div class="status"><span class="dot" id="d-svc"></span><span id="t-svc">service</span></div>
+    <div class="base" id="side-base">—</div>
+  </div>
+</aside>
+
+<main>
+  <div class="page-head">
+    <h1>Ringkasan</h1>
+    <span class="period" id="period-range">—</span>
+    <div class="spacer"></div>
+    <button id="b-refresh">
+      <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      Muat ulang
+    </button>
+  </div>
+
+  <div class="content">
+
+    <section class="stats" id="ringkasan">
+      <div class="stat">
+        <div class="k">Vibe terpakai</div>
+        <div class="v" id="s-vibe">—</div>
+        <div class="sub" id="s-vibe-sub">dari $150</div>
       </div>
-      <div class="bar vibe"><i id="vibe-bar" style="width:0%"></i></div>
-      <div class="pct" id="vibe-pct">—</div>
-    </div>
-
-    <div>
-      <div class="pool-head">
-        <div class="pool-name">API pool <span class="tag">$15 · terbatas</span></div>
-        <div class="pool-amt" id="api-amt">—</div>
+      <div class="stat">
+        <div class="k">API terpakai</div>
+        <div class="v" id="s-api">—</div>
+        <div class="sub" id="s-api-sub">dari $15</div>
       </div>
-      <div class="bar api" id="api-bar-wrap"><i id="api-bar" style="width:0%"></i></div>
-      <div class="pct" id="api-pct">—</div>
-    </div>
-
-    <div class="mt muted" id="reset-at">—</div>
-  </div>
-
-  <!-- service -->
-  <div class="card">
-    <h2>Service &amp; endpoint</h2>
-    <div class="stat"><div class="k">Base URL (OpenAI-compatible)</div>
-      <div class="v mono" style="font-size:13px" id="base-url">—</div></div>
-    <div class="stat"><div class="k">Plan</div><div class="v" id="plan">—</div></div>
-    <div class="stat"><div class="k">Model tersedia</div>
-      <div class="v" id="models">—</div></div>
-    <div class="stat"><div class="k">Gateway key</div>
-      <div class="v mono" style="font-size:12.5px" id="gkey">—</div></div>
-
-    <div class="row mt">
-      <button id="b-start">Start</button>
-      <button id="b-stop">Stop</button>
-      <button id="b-restart">Restart</button>
-      <button class="ghost-danger" id="b-rotate">Rotate key</button>
-    </div>
-  </div>
-</div>
-
-<div class="grid g2" style="margin-bottom:16px">
-  <!-- config -->
-  <div class="card">
-    <h2>Konfigurasi</h2>
-
-    <div class="field">
-      <label class="f" for="i-bind">BIND — alamat dengar</label>
-      <input type="text" id="i-bind" class="mono" placeholder="127.0.0.1">
-      <div class="muted" style="margin-top:5px">
-        127.0.0.1 = hanya mesin ini. 0.0.0.0 = bisa diakses LAN (butuh GATEWAY_KEY).
+      <div class="stat">
+        <div class="k">Request hari ini</div>
+        <div class="v" id="s-req">—</div>
+        <div class="sub" id="s-req-sub">lewat gateway</div>
       </div>
-    </div>
-
-    <div class="field">
-      <label class="f" for="i-port">PORT</label>
-      <input type="number" id="i-port" min="1" max="65535" placeholder="8788">
-    </div>
-
-    <div class="toggle">
-      <div>
-        <div class="t">Atribusi ke pool Vibe</div>
-        <div class="d">Kirim <span class="mono">metadata.call_source</span> ke upstream</div>
+      <div class="stat">
+        <div class="k">Model</div>
+        <div class="v" id="s-models">—</div>
+        <div class="sub" id="s-models-sub">tersedia</div>
       </div>
-      <div class="sw" id="sw-attr" role="switch" tabindex="0" aria-checked="true"></div>
+    </section>
+
+    <div class="split">
+      <section class="card">
+        <div class="card-head">
+          <h2>Kuota bulan ini</h2>
+          <span class="meta" id="reset-at">—</span>
+        </div>
+
+        <div class="gauge">
+          <div class="gauge-head">
+            <div class="gauge-name">Vibe<span class="tag">$150</span></div>
+            <div class="gauge-read">
+              <div class="big" id="vibe-pct">—</div>
+              <div class="of" id="vibe-amt">—</div>
+            </div>
+          </div>
+          <div class="scale">
+            <div class="ticks" id="ticks-vibe"></div>
+            <div class="track"><b class="vibe" id="vibe-bar" style="width:0%"></b></div>
+            <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
+          </div>
+        </div>
+
+        <div class="gauge">
+          <div class="gauge-head">
+            <div class="gauge-name">API<span class="tag">$15</span></div>
+            <div class="gauge-read">
+              <div class="big" id="api-pct">—</div>
+              <div class="of" id="api-amt">—</div>
+            </div>
+          </div>
+          <div class="scale">
+            <div class="ticks" id="ticks-api"></div>
+            <div class="track">
+              <b class="api" id="api-bar" style="width:0%"></b>
+              <span class="thresh" style="left:85%"></span>
+            </div>
+            <div class="scale-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Hari terakhir</h2>
+          <span class="meta">request</span>
+        </div>
+        <div class="ledger" id="ledger">
+          <div class="muted">memuat</div>
+        </div>
+      </section>
     </div>
 
-    <div class="row mt">
-      <button class="primary" id="b-save">Simpan</button>
-      <span class="muted" id="save-hint">perubahan butuh restart</span>
-    </div>
-  </div>
+    <div class="split-cfg">
+      <div class="stack" id="konfigurasi">
+        <section class="card">
+          <div class="card-head"><h2>Konfigurasi</h2><span class="meta" id="svc-meta">—</span></div>
 
-  <!-- test -->
-  <div class="card">
-    <h2>Tes atribusi</h2>
-    <p class="muted" style="margin-bottom:13px">
-      Kirim satu request nyata lewat gateway, lalu lihat pool mana yang bertambah.
-      Ini cara jujur memastikan atribusi bekerja.
-    </p>
-    <div class="field">
-      <label class="f" for="i-model">Model</label>
-      <select id="i-model"><option value="mistral-small-latest">mistral-small-latest</option></select>
-    </div>
-    <div class="row">
-      <button class="primary" id="b-test">Jalankan tes</button>
-      <span class="muted" id="test-hint"></span>
-    </div>
-    <div id="test-result" class="hidden">
-      <div class="verdict" id="verdict"><span id="verdict-text">—</span></div>
-      <div class="log mt" id="test-log"></div>
-    </div>
-  </div>
-</div>
+          <div class="field">
+            <label for="i-bind">BIND</label>
+            <input type="text" id="i-bind" placeholder="127.0.0.1" spellcheck="false">
+            <div class="hint">127.0.0.1 hanya mesin ini. 0.0.0.0 terbuka ke LAN dan wajib GATEWAY_KEY.</div>
+          </div>
 
-<!-- usage -->
-<div class="card">
-  <h2>Pemakaian harian</h2>
-  <div style="overflow-x:auto">
-    <table>
-      <thead><tr>
-        <th>Hari</th><th>Model</th><th>Akun</th>
-        <th class="num">Request</th><th class="num">Prompt</th>
-        <th class="num">Cached</th><th class="num">Completion</th>
-      </tr></thead>
-      <tbody id="usage-body"><tr><td colspan="7" class="muted">memuat…</td></tr></tbody>
-    </table>
-  </div>
-</div>
+          <div class="field">
+            <label for="i-port">PORT</label>
+            <input type="number" id="i-port" min="1" max="65535" placeholder="8788">
+          </div>
 
-<!-- models -->
-<div class="card mt">
-  <h2>Model</h2>
-  <div class="row" style="margin-bottom:12px">
-    <input type="text" id="i-filter" placeholder="Cari model…" style="max-width:280px">
+          <div class="toggle">
+            <div>
+              <div class="t">Atribusi ke pool Vibe</div>
+              <div class="d">Menyisipkan metadata.call_source saat request diteruskan</div>
+            </div>
+            <div class="sw" id="sw-attr" role="switch" tabindex="0" aria-checked="true" aria-label="Atribusi ke pool Vibe"></div>
+          </div>
+
+          <div class="row-btns mt16">
+            <button class="primary" id="b-save">Simpan</button>
+            <span class="muted" id="save-hint">perubahan butuh restart</span>
+          </div>
+
+          <div class="row-btns sep-top">
+            <button id="b-start">
+              <svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></svg> Mulai
+            </button>
+            <button id="b-stop">
+              <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg> Hentikan
+            </button>
+            <button id="b-restart">
+              <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 3v6h6"/></svg> Restart
+            </button>
+            <button class="danger" id="b-rotate">Rotasi key</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Tes atribusi</h2>
+          <span class="meta">satu request nyata</span>
+        </div>
+
+        <p class="muted" style="margin-bottom:16px;line-height:18px">
+          Mengukur drift saat idle, lalu mengirim satu request lewat gateway.
+          Pool API yang tidak bergerak berarti tagihan masuk ke Vibe.
+        </p>
+
+        <div class="field">
+          <label for="i-model">Model</label>
+          <select id="i-model"><option value="mistral-small-latest">mistral-small-latest</option></select>
+        </div>
+
+        <div class="row-btns">
+          <button class="primary" id="b-test">Jalankan</button>
+          <span class="muted" id="test-hint"></span>
+        </div>
+
+        <div id="test-result" class="hidden mt16">
+          <div class="verdict-line" id="verdict-line" data-v="">
+            <span class="tag" id="verdict-tag">—</span>
+            <span id="verdict-text">—</span>
+          </div>
+          <div class="readout" id="test-log"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" id="model">
+      <div class="card-head">
+        <h2>Model</h2>
+        <span class="meta" id="model-count">—</span>
+      </div>
+      <div class="row-btns" style="margin-bottom:16px">
+        <input type="text" id="i-filter" placeholder="Cari" style="max-width:240px">
+      </div>
+      <div class="tbl-wrap scroll">
+        <table>
+          <thead><tr>
+            <th>Model</th><th class="num">Konteks</th><th>Kemampuan</th>
+          </tr></thead>
+          <tbody id="model-body">
+            <tr><td colspan="3" class="muted">memuat</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
   </div>
-  <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
-    <table>
-      <thead><tr>
-        <th>Model</th><th>Konteks</th><th>Kemampuan</th>
-      </tr></thead>
-      <tbody id="model-body"><tr><td colspan="3" class="muted">memuat…</td></tr></tbody>
-    </table>
-  </div>
-</div>
+</main>
 
 <script>
 const $ = s => document.querySelector(s);
-const el = (t, cls, txt) => { const n = document.createElement(t); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
+const el = (t, cls, txt) => {
+  const n = document.createElement(t);
+  if (cls) n.className = cls;
+  if (txt != null) n.textContent = txt;
+  return n;
+};
 
-const fmtNum = n => n == null ? "—" : n.toLocaleString("id-ID");
-const fmtTok = n => {
+/* one number format across the screen */
+const pct = n => n == null ? "—" : n.toFixed(2) + "%";
+const usd = n => n == null ? "—" : "$" + n.toFixed(2);
+const tok = n => {
   if (n == null) return "—";
-  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "k";
   return String(n);
 };
-const fmtMoney = (pct, init) => {
-  if (pct == null || init == null) return "—";
-  return "$" + (pct * init / 100).toFixed(2) + " / $" + init.toFixed(0);
-};
-
-let state = null;
+const num = n => n == null ? "—" : n.toLocaleString("id-ID");
 
 async function api(path, opts) {
-  const r = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts));
-  const txt = await r.text();
-  try { return JSON.parse(txt); } catch { return { error: txt }; }
+  const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}}, opts));
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { return {error: t}; }
 }
 
-// ------------------------------------------------------------------ rendering
-function renderState(s) {
-  state = s;
+/* calibration ticks, built once */
+function buildTicks(sel) {
+  const box = $(sel);
+  if (box.childElementCount) return;
+  for (let i = 0; i <= 20; i++) box.append(el("i", i % 5 === 0 ? "major" : null));
+}
+buildTicks("#ticks-vibe");
+buildTicks("#ticks-api");
 
-  // service dots
+function renderState(s) {
   const gwUp = s.gateway?.up;
   $("#d-gw").className = "dot " + (gwUp ? "on" : "off");
-  $("#t-gw").textContent = gwUp ? "gateway up" : "gateway down";
+  $("#t-gw").textContent = gwUp ? "gateway aktif" : "gateway mati";
   $("#d-svc").className = "dot " + (s.service?.active ? "on" : "off");
   $("#t-svc").textContent = s.service?.active
-    ? (s.service.enabled ? "service aktif" : "aktif · tidak autostart")
+    ? (s.service.enabled ? "service aktif" : "aktif, tanpa autostart")
     : "service mati";
+  $("#side-base").textContent = s.gateway?.base_url || "—";
 
-  // pools
-  const vibe = s.pools?.vibe, api_ = s.pools?.api;
+  const vibe = s.pools?.vibe, ap = s.pools?.api;
+
   if (vibe) {
-    $("#vibe-bar").style.width = Math.min(100, vibe.usage_percentage) + "%";
-    $("#vibe-pct").innerHTML = vibe.usage_percentage.toFixed(2) + "% <small>terpakai</small>";
-    $("#vibe-amt").textContent = fmtMoney(vibe.usage_percentage, vibe.initial_budget);
+    const p = vibe.usage_percentage;
+    $("#s-vibe").textContent = "$" + (p * vibe.initial_budget / 100).toFixed(2);
+    $("#s-vibe-sub").textContent = "dari $" + vibe.initial_budget.toFixed(0) + " · " + p.toFixed(2) + "%";
+    $("#vibe-pct").textContent = pct(p);
+    $("#vibe-amt").textContent = usd(p * vibe.initial_budget / 100) + " dari $" + vibe.initial_budget.toFixed(0);
+    $("#vibe-bar").style.width = Math.min(100, p) + "%";
   }
-  if (api_) {
-    const p = api_.usage_percentage;
-    $("#api-bar").style.width = Math.min(100, p) + "%";
-    $("#api-pct").innerHTML = p.toFixed(2) + "% <small>terpakai</small>";
-    $("#api-amt").textContent = fmtMoney(p, api_.initial_budget);
-    $("#api-bar-wrap").classList.toggle("danger", p > 70);
+  if (ap) {
+    const p = ap.usage_percentage;
+    $("#s-api").textContent = "$" + (p * ap.initial_budget / 100).toFixed(2);
+    $("#s-api-sub").textContent = "dari $" + ap.initial_budget.toFixed(0) + " · " + p.toFixed(2) + "%";
+    $("#api-pct").textContent = pct(p);
+    $("#api-amt").textContent = usd(p * ap.initial_budget / 100) + " dari $" + ap.initial_budget.toFixed(0);
+    const bar = $("#api-bar");
+    bar.style.width = Math.min(100, p) + "%";
+    bar.className = "api" + (p >= 85 ? " crit" : "");
   }
+
   if (vibe?.reset_at) {
     const d = new Date(vibe.reset_at);
-    $("#reset-at").textContent = "Reset berikutnya: " + d.toLocaleDateString("id-ID",
-      { day: "numeric", month: "long", year: "numeric" });
+    $("#reset-at").textContent = "reset " + d.toLocaleDateString("id-ID",
+      {day: "numeric", month: "short", year: "numeric"});
+    $("#period-range").textContent = d.toLocaleDateString("id-ID", {month: "long", year: "numeric"});
   }
 
-  // service card
-  $("#base-url").textContent = s.gateway?.base_url || "—";
-  $("#plan").textContent = s.plan
-    ? `${s.plan.plan_name} · ${s.plan.plan_type}` : "—";
-  $("#models").textContent = s.models
-    ? `${s.models.count} model · ${s.models.vision} vision · ctx maks ${fmtTok(s.models.context_max)}`
-    : "—";
-  $("#gkey").textContent = s.config?.gateway_key || "—";
+  const t = s.usage?.totals || {};
+  $("#s-req").textContent = num(t.requests);
+  $("#s-req-sub").textContent = tok(t.prompt_tokens) + " token masuk";
 
-  // config form (do not clobber what the user is typing)
+  if (s.models) {
+    $("#s-models").textContent = num(s.models.count);
+    $("#s-models-sub").textContent = s.models.vision + " vision · ctx " + tok(s.models.context_max);
+    $("#model-count").textContent = s.models.count + " model";
+  }
+
+  $("#svc-meta").textContent = s.service?.active
+    ? (s.service.enabled ? "aktif" : "aktif · manual")
+    : "mati";
+
   if (document.activeElement !== $("#i-bind")) $("#i-bind").value = s.config?.bind || "";
   if (document.activeElement !== $("#i-port")) $("#i-port").value = s.config?.port || "";
   $("#sw-attr").setAttribute("aria-checked", s.config?.attribution ? "true" : "false");
 
-  // usage table
-  const tb = $("#usage-body");
-  tb.replaceChildren();
-  const rows = s.usage?.rows || [];
-  if (!rows.length) {
-    const tr = el("tr"); const td = el("td", "muted", "belum ada data");
-    td.colSpan = 7; tr.append(td); tb.append(tr);
+  /* ledger: ranked list with thin bars */
+  const led = $("#ledger");
+  led.replaceChildren();
+
+  /* /usage returns one row per day AND per model — aggregate before showing,
+     otherwise the same date repeats once per model it served. */
+  const byDay = new Map();
+  for (const r of (s.usage?.rows || [])) {
+    const d = r.day;
+    if (!d) continue;
+    const cur = byDay.get(d) || {requests: 0, tokens: 0};
+    cur.requests += r.requests || 0;
+    cur.tokens += (r.prompt_tokens || 0) + (r.completion_tokens || 0);
+    byDay.set(d, cur);
+  }
+  const days = [...byDay.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 8);
+
+  if (!days.length) {
+    led.append(el("div", "muted", "belum ada data"));
   } else {
-    for (const r of rows) {
-      const tr = el("tr");
-      tr.append(el("td", "mono", r.day));
-      tr.append(el("td", "mono", r.model));
-      tr.append(el("td", null, r.account));
-      const n1 = el("td", "num", fmtNum(r.requests)); tr.append(n1);
-      const n2 = el("td", "num", fmtTok(r.prompt_tokens)); tr.append(n2);
-      const n3 = el("td", "num mutated", fmtTok(r.cached_tokens || 0));
-      n3.className = "num"; tr.append(n3);
-      tr.append(el("td", "num", fmtTok(r.completion_tokens)));
-      tb.append(tr);
+    const max = Math.max(...days.map(([, v]) => v.requests), 1);
+    for (const [day, v] of days) {
+      const row = el("div", "row");
+      row.append(el("span", "lbl", day.slice(5)));
+      const bar = el("span", "bar");
+      const fill = el("i");
+      fill.style.width = Math.max(2, v.requests / max * 100) + "%";
+      bar.append(fill);
+      row.append(bar);
+      const n = el("span", "n", num(v.requests));
+      n.title = tok(v.tokens) + " token";
+      row.append(n);
+      led.append(row);
     }
   }
 }
@@ -373,67 +598,89 @@ function renderModels(list) {
   tb.replaceChildren();
   const q = $("#i-filter").value.trim().toLowerCase();
   const sel = $("#i-model");
-  const current = sel.value;
+  const keep = sel.value;
   sel.replaceChildren();
   let shown = 0;
+
   for (const m of list) {
     if (q && !m.id.toLowerCase().includes(q)) continue;
     shown++;
+
     const tr = el("tr");
-    tr.append(el("td", "mono", m.id));
-    tr.append(el("td", null, m.context ? fmtTok(m.context) : "—"));
-    const caps = el("td");
-    if (m.vision) caps.append(el("span", "chip", "vision"));
-    if (m.tools) { if (caps.childNodes.length) caps.append(document.createTextNode(" ")); caps.append(el("span", "chip", "tools")); }
-    if (!caps.childNodes.length) caps.textContent = "—";
-    tr.append(caps);
+    tr.append(el("td", "id", m.id));
+
+    const ctx = el("td", "num");
+    ctx.textContent = m.context ? tok(m.context) : "—";
+    tr.append(ctx);
+
+    const bits = [];
+    if (m.vision) bits.push("vision");
+    if (m.tools) bits.push("tools");
+    tr.append(el("td", "cap", bits.length ? bits.join(" · ") : "—"));
+
     tb.append(tr);
 
-    const o = el("option", null, m.id); o.value = m.id; sel.append(o);
+    const o = el("option", null, m.id);
+    o.value = m.id;
+    sel.append(o);
   }
+
   if (!shown) {
-    const tr = el("tr"); const td = el("td", "muted", "tidak ada hasil");
-    td.colSpan = 3; tr.append(td); tb.append(tr);
+    const tr = el("tr");
+    const td = el("td", "muted", "tidak ada hasil");
+    td.colSpan = 3;
+    tr.append(td);
+    tb.append(tr);
   }
-  if (current) sel.value = current;
-  if (!sel.value && list.length) sel.value = "mistral-small-latest";
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
 }
 
-// -------------------------------------------------------------------- actions
 async function loadAll() {
   const s = await api("/api/state");
-  if (s.error) { console.error(s.error); return; }
+  if (s.error) return;
   renderState(s);
   const m = await api("/api/models");
   if (m.models) renderModels(m.models);
 }
 
-async function serviceAction(action) {
-  const btn = event.target;
+async function serviceAction(action, btn) {
   btn.disabled = true;
-  const r = await api("/api/service/" + action, { method: "POST", body: "{}" });
+  await api("/api/service/" + action, {method: "POST", body: "{}"});
   btn.disabled = false;
   await loadAll();
 }
 
-function toastHint(msg, bad) {
+function hint(msg, bad) {
   const h = $("#save-hint");
   h.textContent = msg;
   h.style.color = bad ? "var(--bad)" : "var(--ok)";
-  setTimeout(() => { h.textContent = "perubahan butuh restart"; h.style.color = ""; }, 4000);
+  setTimeout(() => {
+    h.textContent = "perubahan butuh restart";
+    h.style.color = "";
+  }, 4000);
 }
 
 document.addEventListener("click", async e => {
-  const t = e.target;
+  const t = e.target.closest("button, .sw");
+  if (!t) return;
 
-  if (t.id === "b-refresh") { await loadAll(); }
-  if (t.id === "b-start") await serviceAction("start");
-  if (t.id === "b-stop") await serviceAction("stop");
-  if (t.id === "b-restart") await serviceAction("restart");
+  if (t.dataset && t.dataset.jump) {
+    document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", "false"));
+    t.setAttribute("aria-current", "true");
+    const target = document.getElementById(t.dataset.jump);
+    if (target) target.scrollIntoView({behavior: "smooth", block: "start"});
+    return;
+  }
+
+  if (t.id === "b-refresh") return loadAll();
+  if (t.id === "b-start") return serviceAction("start", t);
+  if (t.id === "b-stop") return serviceAction("stop", t);
+  if (t.id === "b-restart") return serviceAction("restart", t);
 
   if (t.id === "sw-attr") {
     const on = t.getAttribute("aria-checked") !== "true";
     t.setAttribute("aria-checked", on ? "true" : "false");
+    return;
   }
 
   if (t.id === "b-save") {
@@ -442,69 +689,78 @@ document.addEventListener("click", async e => {
       port: $("#i-port").value.trim(),
       attribution: $("#sw-attr").getAttribute("aria-checked") === "true"
     };
-    const r = await api("/api/config", { method: "POST", body: JSON.stringify(body) });
-    if (r.error) return toastHint(r.error, true);
-    toastHint("tersimpan — restart service untuk menerapkan");
-    await loadAll();
+    const r = await api("/api/config", {method: "POST", body: JSON.stringify(body)});
+    if (r.error) return hint(r.error, true);
+    hint("tersimpan, restart untuk menerapkan");
+    return loadAll();
   }
 
   if (t.id === "b-rotate") {
     if (!confirm("Buat GATEWAY_KEY baru? Semua klien harus diperbarui.")) return;
-    const r = await api("/api/key/rotate", { method: "POST", body: "{}" });
-    if (r.error) return toastHint(r.error, true);
-    $("#test-log").textContent = "Key baru: " + r.gateway_key + "\n" + r.note;
+    const r = await api("/api/key/rotate", {method: "POST", body: "{}"});
+    if (r.error) return hint(r.error, true);
     $("#test-result").classList.remove("hidden");
-    await loadAll();
+    $("#verdict-line").dataset.v = "";
+    $("#verdict-tag").textContent = "key";
+    $("#verdict-text").textContent = "GATEWAY_KEY baru dibuat";
+    $("#test-log").textContent = "nilai   " + r.gateway_key + "\n" + r.note;
+    return loadAll();
   }
 
   if (t.id === "b-test") {
-    const btn = t; btn.disabled = true;
-    $("#test-hint").textContent = "mengirim request…";
+    t.disabled = true;
+    $("#test-hint").textContent = "mengukur drift 11s";
     $("#test-result").classList.remove("hidden");
-    $("#verdict").className = "verdict";
-    $("#verdict-text").textContent = "menunggu…";
+    $("#verdict-line").dataset.v = "";
+    $("#verdict-tag").textContent = "…";
+    $("#verdict-text").textContent = "menunggu";
     $("#test-log").textContent = "";
 
     const r = await api("/api/test", {
       method: "POST",
-      body: JSON.stringify({ model: $("#i-model").value })
+      body: JSON.stringify({model: $("#i-model").value})
     });
-    btn.disabled = false;
-    $("#test-hint").textContent = "";
 
+    t.disabled = false;
+    $("#test-hint").textContent = "";
     if (r.error) {
-      $("#verdict-text").textContent = "gagal: " + r.error;
+      $("#verdict-tag").textContent = "error";
+      $("#verdict-text").textContent = r.error;
       return;
     }
-    const v = $("#verdict");
-    v.className = "verdict " + (r.verdict || "");
-    const label = {
-      vibe: "✓ masuk pool Vibe — pool API tidak bergerak",
-      api: "✗ masuk pool API — atribusi GAGAL",
-      error: "✗ request gagal — lihat detail",
-    }[r.verdict] || r.verdict;
-    $("#verdict-text").textContent = label;
 
-    const lines = [];
-    lines.push(`reply     : ${r.ok ? r.reply : "ERROR"}`);
-    if (r.error) lines.push(`error     : ${r.error}`);
-    lines.push(`latency   : ${r.latency_ms} ms`);
-    lines.push("");
-    lines.push(`vibe      : ${r.before?.vibe?.toFixed(4)}% → ${r.after?.vibe?.toFixed(4)}%`);
-    lines.push(`api       : ${r.before?.api?.toFixed(4)}% → ${r.after?.api?.toFixed(4)}%`);
-    lines.push("");
-    lines.push(`mentah    : dvibe=${(r.raw?.vibe ?? 0).toFixed(6)}  dapi=${(r.raw?.api ?? 0).toFixed(6)}`);
-    lines.push(`drift     : dvibe=${(r.drift?.vibe ?? 0).toFixed(6)}  dapi=${(r.drift?.api ?? 0).toFixed(6)}  (idle 11s)`);
-    lines.push(`setelah koreksi: dvibe=${(r.delta?.vibe ?? 0).toFixed(6)}  dapi=${(r.delta?.api ?? 0).toFixed(6)}`);
+    $("#verdict-line").dataset.v = r.verdict;
+    $("#verdict-tag").textContent = r.verdict;
+    $("#verdict-text").textContent = {
+      vibe: "Pool API tidak bergerak, tagihan masuk Vibe",
+      api: "Pool API bertambah, tagihan tidak masuk Vibe",
+      error: "Request gagal"
+    }[r.verdict] || r.verdict;
+
+    const lines = [
+      "reply              " + (r.ok ? r.reply : "ERROR"),
+      r.error ? "error              " + r.error : null,
+      "latency            " + r.latency_ms + " ms",
+      "",
+      "vibe sebelum       " + (r.before?.vibe ?? 0).toFixed(4) + "%",
+      "vibe sesudah       " + (r.after?.vibe ?? 0).toFixed(4) + "%",
+      "api  sebelum       " + (r.before?.api ?? 0).toFixed(4) + "%",
+      "api  sesudah       " + (r.after?.api ?? 0).toFixed(4) + "%",
+      "",
+      "delta mentah       vibe " + (r.raw?.vibe ?? 0).toFixed(6) + "  api " + (r.raw?.api ?? 0).toFixed(6),
+      "drift idle 11s     vibe " + (r.drift?.vibe ?? 0).toFixed(6) + "  api " + (r.drift?.api ?? 0).toFixed(6),
+      "setelah koreksi    vibe " + (r.delta?.vibe ?? 0).toFixed(6) + "  api " + (r.delta?.api ?? 0).toFixed(6)
+    ].filter(x => x !== null);
+
     const noisy = Math.abs(r.raw?.api ?? 0) > 0.0001 && Math.abs(r.drift?.api ?? 0) < 0.0001;
     if (noisy) {
       lines.push("");
-      lines.push("catatan   : pool API bergerak tanpa request kita.");
-      lines.push("            kemungkinan klien lain di akun yang sama");
-      lines.push("            (mis. temanmu) sedang aktif.");
+      lines.push("pool API bergerak tanpa request ini.");
+      lines.push("kemungkinan klien lain memakai akun yang sama.");
     }
+
     $("#test-log").textContent = lines.join("\n");
-    await loadAll();
+    return loadAll();
   }
 });
 
@@ -514,7 +770,10 @@ $("#i-filter").addEventListener("input", async () => {
 });
 
 $("#sw-attr").addEventListener("keydown", e => {
-  if (e.key === " " || e.key === "Enter") { e.preventDefault(); $("#sw-attr").click(); }
+  if (e.key === " " || e.key === "Enter") {
+    e.preventDefault();
+    $("#sw-attr").click();
+  }
 });
 
 loadAll();
