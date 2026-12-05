@@ -25,6 +25,9 @@ class PoolctlTestCase(unittest.TestCase):
             mock.patch.object(poolctl, "HOME", self.tmp),
             mock.patch.object(poolctl, "GATEWAY_DIR", self.tmp / "mistral-gateway"),
             mock.patch.object(poolctl, "GATEWAY_ENV", self.tmp / "mistral-gateway" / "gateway.env"),
+            mock.patch.object(poolctl, "UNIT_DIR", self.tmp / ".config" / "systemd" / "user"),
+            mock.patch.object(poolctl, "UNIT_FILE",
+                              self.tmp / ".config" / "systemd" / "user" / "mistral-gateway.service"),
             mock.patch.object(poolctl, "HERMES_ENV", self.tmp / ".hermes" / ".env"),
             mock.patch.object(poolctl, "OPENCODE_JSON",
                               self.tmp / ".config" / "opencode" / "opencode.json"),
@@ -223,6 +226,63 @@ class TestOpenCodePatch(PoolctlTestCase):
         self._install_gateway()
         self.config.unlink()
         self.assertEqual(poolctl.connect_opencode("opencode"), 1)
+
+
+class TestSetup(PoolctlTestCase):
+    def test_setup_installs_then_connects_every_client(self):
+        with mock.patch.object(poolctl, "cmd_install", return_value=0) as install, \
+             mock.patch.object(poolctl, "cmd_connect", return_value=0) as connect:
+            rc = poolctl.cmd_setup(mock.Mock(no_clients=False))
+        self.assertEqual(rc, 0)
+        install.assert_called_once()
+        self.assertEqual(connect.call_args.args[0].client, "all")
+
+    def test_setup_stops_when_install_fails(self):
+        with mock.patch.object(poolctl, "cmd_install", return_value=2), \
+             mock.patch.object(poolctl, "cmd_connect") as connect:
+            self.assertEqual(poolctl.cmd_setup(mock.Mock(no_clients=False)), 2)
+        connect.assert_not_called()
+
+    def test_setup_no_clients_skips_connectors(self):
+        with mock.patch.object(poolctl, "cmd_install", return_value=0), \
+             mock.patch.object(poolctl, "cmd_connect") as connect:
+            self.assertEqual(poolctl.cmd_setup(mock.Mock(no_clients=True)), 0)
+        connect.assert_not_called()
+
+
+class TestUninstall(PoolctlTestCase):
+    def _unit(self) -> pathlib.Path:
+        poolctl.UNIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        poolctl.UNIT_FILE.write_text("[Unit]\nDescription=test\n")
+        return poolctl.UNIT_FILE
+
+    def test_stops_and_removes_the_unit_but_keeps_key_and_data(self):
+        unit = self._unit()
+        poolctl._write_env_value(poolctl.GATEWAY_ENV, "VIBE_KEY", "mstrl_" + "x" * 39)
+        (poolctl.GATEWAY_DIR / "usage.db").write_text("")
+        with mock.patch.object(poolctl, "_systemctl") as systemctl:
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False)), 0)
+        self.assertFalse(unit.exists())
+        self.assertTrue(poolctl.GATEWAY_ENV.exists())
+        self.assertTrue((poolctl.GATEWAY_DIR / "usage.db").exists())
+        calls = [call.args for call in systemctl.call_args_list]
+        self.assertIn(("disable", "--now", poolctl.SERVICE), calls)
+        self.assertIn(("daemon-reload",), calls)
+
+    def test_purge_removes_key_and_databases(self):
+        self._unit()
+        poolctl._write_env_value(poolctl.GATEWAY_ENV, "VIBE_KEY", "mstrl_" + "x" * 39)
+        (poolctl.GATEWAY_DIR / "usage.db").write_text("")
+        (poolctl.GATEWAY_DIR / "pool_state.json").write_text("{}")
+        with mock.patch.object(poolctl, "_systemctl"):
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=True)), 0)
+        self.assertFalse(poolctl.GATEWAY_ENV.exists())
+        self.assertFalse((poolctl.GATEWAY_DIR / "usage.db").exists())
+        self.assertFalse((poolctl.GATEWAY_DIR / "pool_state.json").exists())
+
+    def test_missing_unit_is_not_an_error(self):
+        with mock.patch.object(poolctl, "_systemctl"):
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False)), 0)
 
 
 class TestStatus(PoolctlTestCase):

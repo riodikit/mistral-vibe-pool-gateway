@@ -44,7 +44,7 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # Mistral rejects a request carrying too many images (HTTP 400, code 3051), and
 # the cap is per-model, not global: measured 8 for mistral-small/medium/pixtral

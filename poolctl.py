@@ -7,7 +7,9 @@ can be shared instead of being spent only by `vibe` itself.
 
 Subcommands
 -----------
+  setup                Install, then point every client at the gateway (one command)
   install              Fetch the latest Vibe key into gateway.env and (re)start the service
+  uninstall [--purge]  Stop and remove the service; --purge also removes key and databases
   status               Health, plan, remaining Vibe/Studio budget, ready-to-use facts
   connect <client>     Point a client at the gateway (hermes | opencode | openchamber | all | list)
   key                  Print the gateway API key (for scripts / manual wiring)
@@ -51,6 +53,8 @@ HOME = pathlib.Path.home()
 GATEWAY_DIR = HOME / "mistral-gateway"
 GATEWAY_ENV = GATEWAY_DIR / "gateway.env"
 SERVICE = "mistral-gateway"
+UNIT_DIR = HOME / ".config" / "systemd" / "user"
+UNIT_FILE = UNIT_DIR / f"{SERVICE}.service"
 KEYRING_SERVICE = "ai.mistral.vibe"
 KEYRING_USER = "MISTRAL_API_KEY"
 HERMES_ENV = HOME / ".hermes" / ".env"
@@ -267,6 +271,48 @@ def cmd_install(args: argparse.Namespace) -> int:
         return 2
     print()
     return cmd_status(args)
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """One command: install the gateway, then wire every client onto it."""
+    rc = cmd_install(args)
+    if rc:
+        return rc
+    if not args.no_clients:
+        print()
+        print("Wiring clients …")
+        rc |= cmd_connect(argparse.Namespace(client="all"))
+    return rc
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    """Stop and remove the gateway service.
+
+    By default the key, the usage history and the client configs are kept: they
+    are the parts that are annoying to recreate, and a client pointed at a
+    stopped gateway fails loudly rather than silently going somewhere else.
+    --purge also removes the key file and the local databases.
+    """
+    print(f"Stopping and disabling {SERVICE} …")
+    _systemctl("disable", "--now", SERVICE)
+    removed: list[str] = []
+    if UNIT_FILE.exists():
+        UNIT_FILE.unlink()
+        removed.append(str(UNIT_FILE))
+    _systemctl("daemon-reload")
+    if args.purge:
+        for path in (GATEWAY_ENV, GATEWAY_DIR / "usage.db",
+                     GATEWAY_DIR / "usage.db-wal", GATEWAY_DIR / "usage.db-shm",
+                     GATEWAY_DIR / "pool_state.json"):
+            if path.exists():
+                path.unlink()
+                removed.append(str(path))
+    for path in removed:
+        print(f"removed {path}")
+    if not args.purge:
+        print("kept gateway.env, usage.db and pool_state.json (use --purge to remove them)")
+    print("client configs (Hermes, OpenCode) were not changed")
+    return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -493,6 +539,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--key", help="Vibe key to write into gateway.env (else keyring/env)")
     p_install.add_argument("--force", action="store_true", help="rewrite an existing key")
     p_install.set_defaults(func=cmd_install)
+
+    p_setup = sub.add_parser("setup", help="install, then point every client at the gateway")
+    p_setup.add_argument("--key", help="Vibe key to write into gateway.env (else keyring/env)")
+    p_setup.add_argument("--force", action="store_true", help="rewrite an existing key")
+    p_setup.add_argument("--no-clients", action="store_true", help="install only, do not touch client configs")
+    p_setup.set_defaults(func=cmd_setup)
+
+    p_uninstall = sub.add_parser("uninstall", help="stop and remove the gateway service")
+    p_uninstall.add_argument("--purge", action="store_true",
+                             help="also remove gateway.env, usage.db and pool_state.json")
+    p_uninstall.set_defaults(func=cmd_uninstall)
 
     p_status = sub.add_parser("status", help="health, plan, budget, and endpoints")
     p_status.set_defaults(func=cmd_status)

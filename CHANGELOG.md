@@ -10,6 +10,15 @@ Changelog conventions:
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-05
+
+### Added
+
+- **One command to set up.** `./setup.sh` installs the gateway service (taking the Vibe key from the keyring, `~/.vibe/.env` or `--key`), points every client at it and prints the status. `./setup.sh --no-clients` installs only, `./setup.sh uninstall [--purge]` removes it, `./setup.sh status` shows health and budget.
+- **Uninstall as a command.** `poolctl uninstall` stops and removes the service; it keeps your key and local history, and `--purge` removes those too.
+- **`mis2a`, a terminal monitor for the gateway.** A live screen, plus `once`, `usage`, `watch` and `json` views of the request feed (with TTFT and decode time), both budgets, the plan and per-day token usage. It only reads the gateway's endpoints.
+- `poolctl.sh` and `mis2a.sh` now find their checkout wherever it lives, not only in `~/mistral-gateway`.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added
@@ -121,6 +130,7 @@ Changelog conventions:
 
 - First release: a small local gateway that lets any OpenAI-compatible chat app (Open WebUI, editors, scripts) use the models in your Mistral Vibe subscription. It picks up the key from the official Vibe CLI login, streams answers live, shows reasoning models' thinking separately, handles tool calls, waits politely on rate limits, can fall back to a Mistral AI Studio key, records your daily token usage and only accepts requests from your own machine unless you set a gateway key.
 
+[1.1.1]: https://github.com/riodikit/mistral-vibe-pool-gateway/releases/tag/v1.1.1
 [1.1.0]: https://github.com/riodikit/mistral-vibe-pool-gateway/releases/tag/v1.1.0
 [1.0.7]: https://github.com/Classic298/mistral-gateway/releases/tag/v1.0.7
 [1.0.6]: https://github.com/Classic298/mistral-gateway/releases/tag/v1.0.6

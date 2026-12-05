@@ -51,8 +51,16 @@ Takeaways:
 ## Quick start
 
 ```sh
-poolctl install            # pull the Vibe key from the keyring, start the gateway
+./setup.sh                 # key + gateway service + every client + status
+mis2a                      # live monitor: requests, TTFT, budget, usage
 poolctl status             # gateway health, plan, remaining $150/$15
+poolctl uninstall          # stop and remove the service (--purge: key + data too)
+```
+
+Or step by step:
+
+```sh
+poolctl install            # pull the Vibe key from the keyring, start the gateway
 poolctl connect hermes     # point Hermes at the pool
 poolctl connect opencode   # add an "mvibe-pool" provider to OpenCode
 poolctl env                # OPENAI_* exports for any other client
@@ -108,7 +116,8 @@ eval "$(poolctl env)"     # exports OPENAI_BASE_URL / OPENAI_API_KEY
 | path | purpose |
 |---|---|
 | `gateway.py` | the proxy (upstream project, plus keyring lookup + attribution) |
-| `poolctl.py` | this tool: install / status / connect / key / models / env |
+| `poolctl.py` | this tool: install / setup / uninstall / status / connect / key / models / env |
+| `mis2a.py` | terminal monitor: request feed, TTFT, budget, usage |
 | `gateway.env` | `VIBE_KEY`, `GATEWAY_KEY`, `PORT`, `BIND` (mode 600, gitignored) |
 | `tests/test_poolctl.py` | offline unit tests (`python3 -m unittest discover -s tests`) |
 | `tests/bill_attribution_probe.py` | live budget-attribution probe |

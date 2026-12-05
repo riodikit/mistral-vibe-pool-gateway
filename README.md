@@ -190,6 +190,29 @@ loginctl enable-linger "$USER"
 journalctl --user -u mistral-gateway -f
 ```
 
+## Tools
+
+- **`./setup.sh`** - one command for the whole setup: it resolves the Vibe key (keyring, `~/.vibe/.env`, or `--key`), installs and starts the gateway service, points Hermes and OpenCode at it, then prints the status.
+
+  ```sh
+  ./setup.sh                    # install + wire clients + status
+  ./setup.sh --no-clients       # install only
+  ./setup.sh status             # health, plan, budget
+  ./setup.sh uninstall          # stop and remove the service (keeps key and history)
+  ./setup.sh uninstall --purge  # also remove gateway.env, usage.db and pool_state.json
+  ```
+
+- **`mis2a`** - a terminal monitor for the gateway: a live screen, plus `once`, `usage`, `watch` and `json`. It shows the request feed (TTFT, decode time, token gaps), both budgets, the plan and per-day token usage, and only reads the gateway's endpoints.
+
+  ```sh
+  ln -sf "$PWD/mis2a.sh" ~/.local/bin/mis2a
+  mis2a            # live screen (q quit, r refresh, p pause, u usage)
+  mis2a once       # one snapshot
+  mis2a usage      # tokens per day
+  ```
+
+- **`poolctl`** - the pool manager behind the scenes: `install`, `setup`, `uninstall`, `status`, `connect <client>`, `key`, `models`, `env`. See [POOL.md](POOL.md).
+
 ## Models
 
 Every model below was tested through the gateway with tool calls and every reasoning level. `/v1/models` always lists the chat models your key can use.
