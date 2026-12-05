@@ -600,7 +600,7 @@
         <div class="sub" id="s-api-sub">dari $15</div>
       </div>
       <div class="stat">
-        <div class="k">Request hari ini</div>
+        <div class="k" id="s-req-k">Request</div>
         <div class="v" id="s-req">—</div>
         <div class="sub" id="s-req-sub">lewat gateway</div>
       </div>
@@ -681,7 +681,7 @@
               <div class="tok-s" id="t-cache-sub">—</div>
             </div>
             <div class="tok-row">
-              <div class="tok-k">Biaya</div>
+              <div class="tok-k" id="t-cost-k">Biaya</div>
               <div class="tok-v" id="t-cost">—</div>
               <div class="tok-s" id="t-cost-sub">—</div>
             </div>
@@ -1412,9 +1412,6 @@ function renderState(s) {
     $("#period-range").textContent = start.toLocaleDateString("id-ID", {month: "long", year: "numeric"});
   }
 
-  const t = s.usage?.totals || {};
-  $("#s-req").textContent = num(t.requests);
-  $("#s-req-sub").textContent = tok(t.prompt_tokens) + " token masuk";
 
   if (s.models) {
     $("#s-models").textContent = num(s.models.count);
@@ -1446,6 +1443,29 @@ let LAST_STATE = null;
 const dayStamp = d => new Date(d + "T00:00:00").getTime();
 const money = n => n >= 1 ? "$" + n.toFixed(2) : "$" + n.toFixed(n < 0.01 ? 4 : 3);
 
+const RANGE_LABELS = {"1": "hari ini", "7": "7 hari", "30": "30 hari", all: "semua"};
+const rangeLabel = () => RANGE_LABELS[RANGE] || RANGE + " hari";
+
+function rangeTotals(s){
+  const rows = daysInRange(s.usage?.days || []);
+  return rows.reduce((a, r) => {
+    a.requests += r.requests || 0;
+    a.in += r.prompt_tokens || 0;
+    a.cost += (r.cost?.vibe || 0) + (r.cost?.api || 0);
+    if (!r.cost?.baseline) a.costDays += 1;
+    return a;
+  }, {requests: 0, in: 0, cost: 0, costDays: 0});
+}
+
+/* The summary cards answer for the same range as the selector below them. */
+function renderRangeStats(s){
+  const t = rangeTotals(s);
+  $("#s-req-k").textContent = "Request " + rangeLabel();
+  $("#s-req").textContent = num(t.requests);
+  $("#s-req-sub").textContent = tok(t.in) + " token masuk"
+    + (t.costDays ? " · " + money(t.cost) : "");
+}
+
 function daysInRange(all){
   if (!all.length) return [];
   if (RANGE === "all") return all;
@@ -1460,6 +1480,8 @@ function renderHistory(s){
   LAST_STATE = s;
   const all = s.usage?.days || [];
   const rows = daysInRange(all);
+  renderRangeStats(s);
+  if ($("#t-cost-k")) $("#t-cost-k").textContent = "Biaya " + rangeLabel();
 
   /* --- totals for the selected range --- */
   const t = rows.reduce((a, r) => {
@@ -1496,7 +1518,7 @@ function renderHistory(s){
      cost first, month-to-date beneath it. */
   if (t.costDays){
     $("#t-cost").textContent = money(cost);
-    $("#t-cost-sub").textContent = "rentang ini · " + t.costDays + " hari terukur"
+    $("#t-cost-sub").textContent = rangeLabel() + " · " + t.costDays + " hari terukur"
       + (monthTotal > 0 ? " · bulan ini " + money(monthTotal) : "");
   } else if (monthTotal > 0){
     $("#t-cost").textContent = money(monthTotal);

@@ -4,6 +4,15 @@ import type { DayRow, State } from "../api"
 
 export type Range = "1" | "7" | "30" | "all"
 
+const RANGE_LABELS: Record<Range, string> = {
+  "1": "hari ini",
+  "7": "7 hari",
+  "30": "30 hari",
+  all: "semua",
+}
+
+export const rangeLabel = (range: Range): string => RANGE_LABELS[range] ?? `${range} hari`
+
 const dayStamp = (d: string) => new Date(`${d}T00:00:00`).getTime()
 
 export function daysInRange(all: DayRow[], range: Range): DayRow[] {
@@ -76,7 +85,7 @@ export function TokenCard({ state, range }: { state: State; range: Range }) {
         <span className="tok-s">{tok(t.cache)} token dihemat dari cache</span>
       </div>
       <div className="tok-row">
-        <span className="tok-k">Biaya rentang ini</span>
+        <span className="tok-k">Biaya {rangeLabel(range)}</span>
         <span className="tok-v">{t.costDays ? money(rangeCost) : "—"}</span>
         <span className="tok-s">
           {t.costDays ? `${t.costDays} hari terukur` : "belum ada pembanding"}

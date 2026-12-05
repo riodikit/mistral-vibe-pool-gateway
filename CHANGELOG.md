@@ -10,6 +10,15 @@ Changelog conventions:
 
 ## [Unreleased]
 
+### Fixed
+
+- **The summary figures follow the range selector.** The "Request" card and the cost line used to answer for today or for the month whichever range was picked; they now show the same range as the table below them ("Hari ini", "7 hari", "30 hari", "Semua"), in both the classic panel and the React one.
+
+### Fixed
+
+- **Ringkasan angka ikut rentang yang dipilih.** Kartu "Request hari ini" di panel klasik dan React kini berubah menjadi "Request hari ini / 7 hari / 30 hari / semua" sesuai selector, lengkap dengan biaya rentang itu; baris Biaya juga menyebut rentangnya. Sebelumnya angka ringkasan selalu memakai total hari ini sementara selector berada di kartu lain.
+- `scripts/verify-range.mjs`: pengecekan Playwright untuk kedua front end (label, angka, tabel, dan biaya mengikuti rentang).
+
 ## [1.1.1] - 2026-12-05
 
 ### Added

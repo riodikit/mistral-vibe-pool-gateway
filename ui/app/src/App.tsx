@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { api, ApiError, type Feed, type Model, type State } from "./api"
 import { applyTheme, readTheme, type Theme } from "./theme"
-import { usd, num, tok, pct } from "./format"
+import { usd, num, tok, pct, money } from "./format"
 import { Rail, type SectionId } from "./components/Rail"
 import { Gauge } from "./components/Gauge"
-import { TokenCard, History, type Range } from "./components/History"
+import { TokenCard, History, daysInRange, rangeTotals, rangeLabel, type Range } from "./components/History"
 import { RequestFeed } from "./components/RequestFeed"
 import { ModelCard } from "./components/ModelCard"
 import { Config } from "./components/Config"
@@ -140,6 +140,9 @@ export default function App() {
     return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })
   })()
 
+  /* The summary cards answer for the same range as the selector below them. */
+  const rangeSummary = rangeTotals(daysInRange(state?.usage?.days ?? [], range))
+
   return (
     <div className="app">
       <Rail
@@ -212,9 +215,12 @@ export default function App() {
                 </div>
               </div>
               <div className="stat">
-                <div className="k">Request hari ini</div>
-                <div className="v">{num(state.usage.totals.requests)}</div>
-                <div className="sub">{tok(state.usage.totals.prompt_tokens)} token masuk</div>
+                <div className="k">Request {rangeLabel(range)}</div>
+                <div className="v">{num(rangeSummary.requests)}</div>
+                <div className="sub">
+                  {tok(rangeSummary.in)} token masuk
+                  {rangeSummary.costDays ? ` · ${money(rangeSummary.costVibe + rangeSummary.costApi)}` : ""}
+                </div>
               </div>
               <div className="stat">
                 <div className="k">Model</div>

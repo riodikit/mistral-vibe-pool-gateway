@@ -23,7 +23,7 @@ const sub1 = await p.locator("#t-cost-sub").textContent()
 const tok1 = await p.locator("#t-in").textContent()
 await p.locator('#range button[data-range="7"]').click()
 await p.waitForTimeout(400)
-if (!/rentang ini/.test(sub7)) fails.push(`cost sub-line does not name the range: "${sub7}"`)
+if (!/7 hari/.test(sub7)) fails.push(`cost sub-line does not name the range: "${sub7}"`)
 if (tok7 === tok1) fails.push(`token total did not follow the range (${tok7} == ${tok1})`)
 
 // 3. filter must not rebuild the select or refetch
