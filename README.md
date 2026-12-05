@@ -19,13 +19,23 @@ It uses the same key the official [Mistral Vibe CLI](https://github.com/mistrala
 
 ## Setup
 
-Requirements: Python 3.10+ and a Mistral Vibe plan with coding included (Pro, Team or Enterprise).
+Requirements: Python 3.10+ and a Mistral Vibe plan with coding included (Pro, Team, Enterprise or EDU).
 
-1. Get the gateway:
+On Linux with systemd, one command does everything (key, service, clients, status):
+
+```sh
+git clone https://github.com/riodikit/mistral-vibe-pool-gateway.git
+cd mistral-vibe-pool-gateway
+./setup.sh
+```
+
+The steps below are the manual path, which also works on macOS and Windows where the service helpers do not apply.
+
+1. Get the gateway (skip if you already cloned it above):
 
    ```sh
-   git clone https://github.com/Classic298/mistral-gateway.git
-   cd mistral-gateway
+   git clone https://github.com/riodikit/mistral-vibe-pool-gateway.git
+   cd mistral-vibe-pool-gateway
    ```
 
 2. Get your Vibe key. There are two ways, pick one.
@@ -37,9 +47,15 @@ Requirements: Python 3.10+ and a Mistral Vibe plan with coding included (Pro, Te
    vibe --setup
    ```
 
-   The CLI stores your plan key in `~/.vibe/.env`. The gateway reads it from there, so you never copy the key by hand.
+   Vibe 3.x keeps your plan key in the OS keyring; older releases write `~/.vibe/.env`. The gateway reads both, so you never copy the key by hand.
 
-   **Option B: copy it from the website.** No CLI needed. Open [Code › Extensions](https://chat.mistral.ai/code/extensions) in Vibe, expand **Advanced** on the Vibe CLI card and copy the **Vibe API Key**. The same panel shows your monthly usage and lets you rotate the key. Then create `gateway.env` next to `gateway.py`:
+   **Option B: copy it from the website.** No CLI needed. Open [Code › Extensions](https://chat.mistral.ai/code/extensions) in Vibe, expand **Advanced** on the Vibe CLI card and copy the **Vibe API Key**. The same panel shows your monthly usage and lets you rotate the key. Then run the helper from the repo root, which writes it to `gateway.env` without echoing it or leaving it in shell history:
+
+   ```sh
+   ./set-key.sh
+   ```
+
+   Or write it yourself into `gateway.env` next to `gateway.py`:
 
    ```sh
    VIBE_KEY=your-vibe-key
@@ -63,7 +79,7 @@ Requirements: Python 3.10+ and a Mistral Vibe plan with coding included (Pro, Te
    python3 gateway.py
    ```
 
-   It runs the same on Linux, macOS and Windows (on Windows the command is usually `py gateway.py`). Keep the terminal open while you use it, or see [Run it as a service](#run-it-as-a-service-linux-optional) on Linux.
+   Keep the terminal open while you use it, or run it as a service on Linux (see [Run it as a service](#run-it-as-a-service-linux-optional)). On Windows the command is usually `py gateway.py`. The gateway runs the same on Linux, macOS and Windows; only the service helpers (`setup.sh`, `poolctl`) are Linux/systemd-only.
 
    The log shows your plan name when the key works, and lists `studio` too if you added one:
 
@@ -171,13 +187,15 @@ Docker Desktop forwards `host.docker.internal` to your computer's loopback, so t
 ### Updating
 
 ```sh
-cd mistral-gateway
+cd mistral-vibe-pool-gateway
 git pull
 ```
 
-Then restart the gateway (`systemctl --user restart mistral-gateway` if you run it as a service). The startup log shows which release is running, and so does `/health` (send your `GATEWAY_KEY` if you set one). Your `gateway.env` and `usage.db` are not touched by the update.
+Then restart the gateway (`systemctl --user restart mistral-gateway` if you run it as a service, or `./setup.sh` to reinstall). The startup log shows which release is running, and so does `/health` (send your `GATEWAY_KEY` if you set one). Your `gateway.env` and `usage.db` are not touched by the update.
 
 ### Run it as a service (Linux, optional)
+
+The easy way is `./setup.sh` (or `poolctl install`), which copies the unit, enables it and waits until `/health` answers. To do it by hand:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -189,6 +207,8 @@ systemctl --user enable --now mistral-gateway
 loginctl enable-linger "$USER"
 journalctl --user -u mistral-gateway -f
 ```
+
+Remove it again with `./setup.sh uninstall` (keeps your key and history) or `./setup.sh uninstall --purge` (removes them too).
 
 ## Tools
 
@@ -205,6 +225,7 @@ journalctl --user -u mistral-gateway -f
 - **`mis2a`** - a terminal monitor for the gateway: a live screen, plus `once`, `usage`, `watch` and `json`. It shows the request feed (TTFT, decode time, token gaps), both budgets, the plan and per-day token usage, and only reads the gateway's endpoints.
 
   ```sh
+  # from the repo root, so $PWD is the checkout that holds mis2a.sh
   ln -sf "$PWD/mis2a.sh" ~/.local/bin/mis2a
   mis2a            # live screen (q quit, r refresh, p pause, u usage)
   mis2a once       # one snapshot
