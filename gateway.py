@@ -1116,6 +1116,9 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, handler, connection_limit: int) -> None:
+        # listen() is called inside super().__init__, so the backlog must be set
+        # before it, not on the returned object afterwards.
+        self.request_queue_size = int(setting("LISTEN_BACKLOG", "64"))
         super().__init__(address, handler)
         self._connection_slots = (
             threading.BoundedSemaphore(connection_limit) if connection_limit > 0 else None
@@ -1863,7 +1866,6 @@ def main() -> int:
     server = BoundedThreadingHTTPServer(
         (bind_address, port), Handler, int(os.environ.get("MAX_CONNECTIONS", "64"))
     )
-    server.request_queue_size = int(os.environ.get("LISTEN_BACKLOG", "64"))
     LOG.info("mistral gateway %s on %s:%d (keys: %s)", VERSION, bind_address, port,
              ", ".join(account.name for account in POOL.accounts))
     LOG.info("upstream: idle timeout %ss, max concurrency %s, pool strategy %s, max connections %s",
