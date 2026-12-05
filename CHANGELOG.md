@@ -10,10 +10,16 @@ Changelog conventions:
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Added
 
 - A second panel front end at `http://127.0.0.1:8789/app`, built with React and TypeScript. It shows the same budgets, feed, models and attribution test as the original page at `/`, which is unchanged and still the default. See `docs/PANEL-REACT.md`.
 - The panel's JSON API now has contract tests (`tests/test_panel_api.py`), so a second client cannot silently drift from the server.
+- **See where a slow turn spends its time.** The request feed and the panel API now report time to first event, time to first token, decode time, the p50/p95 gap between tokens, and reasoning tokens. A 400k-context turn that feels slow now shows whether it waited on Mistral, prefilled, or decoded slowly.
+- **A visible queue instead of an invisible one.** Requests talking to Mistral at once are bounded (`MAX_CONCURRENCY`, default 8); the rest wait locally, where they show in the feed. More parallel turns no longer pile onto the account's own queue.
+- **`POOL_STRATEGY=round_robin`** spreads requests across serving keys. The default, `sticky`, keeps all traffic on one key so its prompt cache stays warm.
+- **Per-model image caps.** Trimming uses the cap that model actually enforces (20 for `deepseek-v4-1-flash`, 8 elsewhere), so a session is only rewritten when the request would really be rejected.
 
 ### Fixed
 
@@ -23,6 +29,19 @@ Changelog conventions:
 - `?limit=` on the request feed is clamped, so an oversized value cannot make the panel copy the whole in-memory list on every poll.
 - Self-hosted fonts are allowed by the Content Security Policy (`font-src 'self'`); without it a browser blocks them.
 - The panel documentation described endpoints the server no longer behaved like; it now matches.
+- **A stalled stream is abandoned after 120 s of silence** (`UPSTREAM_TIMEOUT`) instead of hanging the client for up to ten minutes and then failing with a 502.
+- **A stream that dies mid-reply now ends properly:** the client receives an error event and the final chunk, so it stops waiting.
+- **A stream that ends without usage or `[DONE]` is recorded as cut**, not as a success.
+- **A cancelled request stops holding an upstream slot:** the gateway checks whether the client is gone before queuing, between retries, and per forwarded event.
+- **A 429 honours `Retry-After`** and stops retrying once the caller has disconnected.
+- **Upstream connections are reused between turns** instead of a fresh TLS handshake on every request.
+- **A client that hangs up no longer prints a traceback** for every cancelled request.
+- **Usage database connections are closed** after each read and write.
+- **The request body is serialized once** per turn, and the parsed conversation is released before streaming, so an in-flight request holds one copy of a long conversation instead of three.
+
+### Changed
+
+- The version is 1.1.0.
 
 ## [1.0.7] - 2026-11-15
 
@@ -101,6 +120,7 @@ Changelog conventions:
 
 - First release: a small local gateway that lets any OpenAI-compatible chat app (Open WebUI, editors, scripts) use the models in your Mistral Vibe subscription. It picks up the key from the official Vibe CLI login, streams answers live, shows reasoning models' thinking separately, handles tool calls, waits politely on rate limits, can fall back to a Mistral AI Studio key, records your daily token usage and only accepts requests from your own machine unless you set a gateway key.
 
+[1.1.0]: https://github.com/riodikit/mistral-vibe-pool-gateway/releases/tag/v1.1.0
 [1.0.7]: https://github.com/Classic298/mistral-gateway/releases/tag/v1.0.7
 [1.0.6]: https://github.com/Classic298/mistral-gateway/releases/tag/v1.0.6
 [1.0.5]: https://github.com/Classic298/mistral-gateway/releases/tag/v1.0.5

@@ -223,8 +223,14 @@ Settings come from environment variables or from a `gateway.env` file next to `g
 | `GATEWAY_KEY` | unset | If set, clients must send it as `Authorization: Bearer <key>`. Without it the gateway only answers requests addressed to `localhost`, `127.0.0.1` or `[::1]`, so set it if a client reaches the gateway under another hostname (e.g. from a Docker container). |
 | `BIND` | `127.0.0.1` | Listen address, one only. Keep it on loopback (see below). |
 | `PORT` | `8788` | Listen port. |
-| `RETRY_429_SECONDS` / `RETRY_429_INTERVAL` | `60` / `10` | How long and how often to retry a rate-limited key. |
+| `RETRY_429_SECONDS` / `RETRY_429_INTERVAL` | `60` / `10` | How long and how often to retry a rate-limited key. A `Retry-After` header from Mistral wins over the interval. |
 | `COOLDOWN_429` / `COOLDOWN_DEAD` | `60` / `21600` | Seconds a key is skipped after rate limiting / after 401 or 402. |
+| `UPSTREAM_TIMEOUT` | `120` | Seconds one upstream read may block before the request is abandoned. It is an idle timeout: a long reply is fine, a stalled one is not. |
+| `MAX_CONCURRENCY` | `8` | Requests talking to Mistral at once; the rest wait locally, where the wait is visible. `0` removes the bound. |
+| `POOL_STRATEGY` | `sticky` | `sticky` keeps all traffic on one key so its prompt cache stays warm; `round_robin` rotates across serving keys. |
+| `DEFAULT_MAX_TOKENS` / `DEFAULT_MAX_TOKENS_GLM` | `32768` / `131072` | Completion cap used when the client sends none, for GLM and the other models. |
+| `IMAGE_LIMIT` | per model | Overrides the image cap: 8 by default, 20 for `deepseek-v4-1-flash`. |
+| `REQUEST_STALE_SECONDS` | `180` | How long a feed entry without a forwarded event is shown as dead rather than in flight. |
 | `LOG_LEVEL` | `INFO` | Python logging level, in upper case (`DEBUG`, `WARNING`). |
 
 Endpoints: `/v1/chat/completions`, `/v1/responses`, `/v1/models`, `/health`, `/pool/status` (which key is serving, cooldowns), `/usage?days=N` and `/quota`.

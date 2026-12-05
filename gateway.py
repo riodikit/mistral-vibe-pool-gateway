@@ -23,13 +23,16 @@ import datetime
 import hashlib
 import hmac
 import http.client
+import io
 import itertools
 import json
 import logging
 import os
 import pathlib
+import select
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -37,12 +40,11 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.0.7"
+VERSION = "1.1.0"
 
 # Mistral rejects a request carrying too many images (HTTP 400, code 3051), and
 # the cap is per-model, not global: measured 8 for mistral-small/medium/pixtral
@@ -56,6 +58,17 @@ IMAGE_LIMIT = int(os.environ.get("IMAGE_LIMIT", "8"))
 MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", str(64 * 1024 * 1024)))
 
 LOG = logging.getLogger("mistral-gateway")
+
+
+def setting(name: str, default: str) -> str:
+    """Read one tunable at use time, not at import time.
+
+    gateway.env is loaded inside main(), which runs after this module is
+    imported; a module-level os.environ read would only ever see the process
+    environment and silently ignore the config file.
+    """
+    return os.environ.get(name, default)
+
 
 # Sent as metadata.client_version / agent_version. Matches the Vibe CLI release
 # whose surface the attribution marker claims to belong to.
@@ -115,6 +128,16 @@ def request_open(method: str, path: str, model: str, stream: bool, client: str,
         "bytes": 0,
         "tool_calls": False,
         "error": None,
+        # Timing breakdown, filled in as the stream runs. ms alone cannot say
+        # whether a slow request waited upstream, spent its time on prefill, or
+        # decoded slowly; these can.
+        "last": time.monotonic(),
+        "first_event_ms": None,
+        "ttft_ms": None,
+        "decode_ms": None,
+        "gap_p50_ms": None,
+        "gap_p95_ms": None,
+        "reasoning_tokens": 0,
     }
     with REQUEST_FEED_LOCK:
         REQUEST_FEED.append(entry)
@@ -142,6 +165,27 @@ def request_close(entry: dict | None, **fields) -> None:
         entry["ms"] = int((time.monotonic() - entry["t"]) * 1000)
         if entry["status"] == "jalan":
             entry["status"] = "ok"
+
+
+def gap_percentiles(gaps: list[float]) -> tuple[int | None, int | None]:
+    """p50/p95 inter-token gaps in ms, or (None, None) with no samples.
+
+    Gaps are the honest measure of decode smoothness: a stream that stalls for
+    seconds mid-reply has a fine average but a p95 that shows the stall.
+    """
+    if not gaps:
+        return None, None
+    ordered = sorted(gaps)
+    p50 = ordered[len(ordered) // 2]
+    p95 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+    return int(p50 * 1000), int(p95 * 1000)
+
+
+def elapsed_ms(later: float | None, earlier: float | None) -> int | None:
+    """Milliseconds between two monotonic stamps, or None when either is missing."""
+    if later is None or earlier is None:
+        return None
+    return int((later - earlier) * 1000)
 
 
 # Recognised client markers, checked in order. The point is to tell a coding
@@ -294,8 +338,10 @@ def trim_images(messages, limit: int = IMAGE_LIMIT) -> bool:
     in practice, so they are replaced with a short text marker: the surrounding
     conversation keeps its shape and the model still knows an image was there.
 
-    Only counted and trimmed within image parts; nothing else in the payload is
-    touched. Returns True when the messages list was modified.
+    Only image parts are touched, and only in messages that hold one: every
+    other message, and every other field of a touched message, is left exactly
+    as it arrived so the provider's prefix cache still matches. Returns True
+    when the messages list was modified.
     """
     if not isinstance(messages, list):
         return False
@@ -312,14 +358,39 @@ def trim_images(messages, limit: int = IMAGE_LIMIT) -> bool:
         if not isinstance(content, list):
             continue
         kept = []
+        changed = False
         for part in content:
             if drop > 0 and isinstance(part, dict) and part.get("type") == "image_url":
                 kept.append({"type": "text", "text": "[gambar lama dihapus: batas gambar per request]"})
                 drop -= 1
+                changed = True
             else:
                 kept.append(part)
-        message["content"] = kept
+        if changed:
+            message["content"] = kept
     return True
+
+
+# Measured per-model image caps: 8 for most models, 20 for deepseek-v4-1-flash.
+# Trimming rewrites history and so breaks the provider's prefix cache from the
+# first trimmed image on; using the model's real cap trims only when the request
+# would actually be rejected.
+IMAGE_LIMITS = {"deepseek": 20}
+
+
+def image_limit_for(model: str | None) -> int:
+    """The image cap that applies to this model, or the configured default."""
+    override = setting("IMAGE_LIMIT", "")
+    if override:
+        try:
+            return int(override)
+        except ValueError:
+            pass
+    name = str(model or "").lower()
+    for marker, limit in IMAGE_LIMITS.items():
+        if marker in name:
+            return limit
+    return IMAGE_LIMIT
 
 
 def pool_for(chat_request: dict) -> tuple[str, bool]:
@@ -431,6 +502,7 @@ class KeyPool:
         self.accounts = accounts
         self.state = load_state()  # {account name: {"down_until": epoch, "key": fingerprint}}
         self.lock = threading.Lock()
+        self._rr = 0
 
     def _down_until_locked(self, account: Account) -> float:
         entry = self.state.get(account.name, {})
@@ -461,8 +533,25 @@ class KeyPool:
             return [self.accounts[0]]  # all cooling: try the first anyway
         return serving
 
+    def serving_for_request(self) -> list[Account]:
+        """Serving keys in the order one request should try them.
+
+        Sticky (the default) always starts at the first serving key, which keeps
+        one key's upstream prompt cache warm. Round-robin rotates the start, which
+        is only useful when several keys are serving and spreading load matters
+        more than cache locality.
+        """
+        serving = self.accounts_for()
+        if setting("POOL_STRATEGY", "sticky").lower() != "round_robin" or len(serving) < 2:
+            return serving
+        with self.lock:
+            self._rr = (self._rr + 1) % len(serving)
+            index = self._rr
+        return serving[index:] + serving[:index]
+
 
 POOL: KeyPool | None = None  # set in main()
+UPSTREAM_SLOTS: threading.BoundedSemaphore | None = None  # set in main()
 USAGE_DB_LOCK = threading.Lock()
 
 
@@ -487,8 +576,9 @@ def record_usage(model: str, account: str, usage: dict) -> None:
     cached = int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0
     completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
     with USAGE_DB_LOCK:
+        connection = usage_db()
         try:
-            with usage_db() as connection:
+            with connection:
                 connection.execute(
                     "UPDATE usage SET requests = requests + 1,"
                     " prompt_tokens = prompt_tokens + ?,"
@@ -506,16 +596,160 @@ def record_usage(model: str, account: str, usage: dict) -> None:
                     )
         except sqlite3.Error as error:
             LOG.warning("usage write failed: %s", error)
+        finally:
+            connection.close()
+
+
+# ------------------------------------------------------- upstream connections
+# urllib opens a fresh TLS connection for every request, which costs a full
+# handshake (~150-300 ms) on every turn of an agent loop. A small idle pool
+# keeps connections alive instead. Each connection is used by one thread at a
+# time; a stale keep-alive socket is detected on send and retried once on a
+# fresh connection.
+UPSTREAM_IDLE: collections.deque = collections.deque()
+UPSTREAM_POOL_LOCK = threading.Lock()
+UPSTREAM_IDLE_MAX = 8
+
+
+def _upstream_key(url: str) -> tuple[str, str, int | None]:
+    parsed = urllib.parse.urlsplit(url)
+    return parsed.scheme, parsed.hostname or "", parsed.port
+
+
+def _acquire_upstream(url: str, timeout: float):
+    """One connection for this request, from the idle pool when possible."""
+    key = _upstream_key(url)
+    with UPSTREAM_POOL_LOCK:
+        while UPSTREAM_IDLE:
+            connection = UPSTREAM_IDLE.pop()
+            if getattr(connection, "_gw_key", None) == key and connection.sock is not None:
+                connection.sock.settimeout(timeout)
+                connection.timeout = timeout
+                return connection, True
+            try:
+                connection.close()
+            except OSError:
+                pass
+    scheme, host, port = key
+    connection_class = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    connection = connection_class(host, port, timeout=timeout)
+    connection._gw_key = key
+    return connection, False
+
+
+def _release_upstream(connection) -> None:
+    with UPSTREAM_POOL_LOCK:
+        if len(UPSTREAM_IDLE) < UPSTREAM_IDLE_MAX:
+            UPSTREAM_IDLE.append(connection)
+            return
+    try:
+        connection.close()
+    except OSError:
+        pass
+
+
+class UpstreamResponse:
+    """An http.client response that hands its connection back when finished.
+
+    Callers keep the urllib shape they always used: read/read1/headers and
+    `with`. The connection returns to the pool only when the body was consumed
+    to the end; an early close or an error discards it instead of poisoning the
+    pool with a half-read socket.
+    """
+
+    def __init__(self, response: http.client.HTTPResponse, connection) -> None:
+        self._response = response
+        self._connection = connection
+        self.headers = response.headers
+        self.status = response.status
+        self._done = False
+
+    def read(self, amount: int | None = None) -> bytes:
+        data = self._response.read(amount)
+        if self._response.isclosed():
+            self._finish(reuse=True)
+        return data
+
+    def read1(self, amount: int) -> bytes:
+        data = self._response.read1(amount)
+        if not data:
+            self._finish(reuse=self._response.isclosed())
+        return data
+
+    def close(self) -> None:
+        if not self._done:
+            self._finish(reuse=self._response.isclosed())
+
+    def _finish(self, reuse: bool) -> None:
+        if self._done:
+            return
+        self._done = True
+        if reuse:
+            _release_upstream(self._connection)
+        else:
+            try:
+                self._connection.close()
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        if exc_type is not None:
+            self._finish(reuse=False)
+        else:
+            self.close()
+        return False
 
 
 def upstream_request(url: str, key: str, body: bytes | None, method: str = "POST"):
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method=method,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-    )
-    return urllib.request.urlopen(request, timeout=600)
+    """Open one upstream request, reusing an idle keep-alive connection.
+
+    The socket timeout is an idle timeout: it caps how long one read may block,
+    not the whole stream, so a long generation stays allowed while a dead one is
+    abandoned instead of hanging the client for ten minutes.
+
+    Non-2xx answers are raised as urllib.error.HTTPError with the body readable
+    from the exception, exactly like urlopen did, so every caller stays the same.
+    """
+    timeout = float(setting("UPSTREAM_TIMEOUT", "120"))
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept-Encoding": "identity",
+        "Connection": "keep-alive",
+    }
+    attempt = 0
+    while True:
+        attempt += 1
+        connection, reused = _acquire_upstream(url, timeout)
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException):
+            try:
+                connection.close()
+            except OSError:
+                pass
+            if reused and attempt < 3:
+                continue  # the server dropped the idle connection; retry fresh
+            raise
+        if response.status >= 400:
+            detail = response.read()
+            response.close()
+            try:
+                connection.close()
+            except OSError:
+                pass
+            raise urllib.error.HTTPError(
+                url, response.status, response.reason or "", response.headers, io.BytesIO(detail)
+            )
+        return UpstreamResponse(response, connection)
 
 
 def read_quota(key: str) -> dict:
@@ -527,12 +761,34 @@ def read_quota(key: str) -> dict:
     return {"subscription": subscription, "budget": budget}
 
 
+class ClientGone(Exception):
+    """The caller closed its socket; stop working on its behalf."""
+
+
+def retry_delay(headers, default: float) -> float:
+    """Seconds to wait before retrying a 429, honouring Retry-After when sent."""
+    value = headers.get("Retry-After") if headers else None
+    if not value:
+        return default
+    try:
+        return max(1.0, float(value))
+    except (TypeError, ValueError):
+        return default
+
+
 def upstream_request_with_retry(
-    url: str, key: str, name: str, body: bytes | None, method: str = "POST"
+    url: str, key: str, name: str, body: bytes | None, method: str = "POST", gone=None
 ):
-    """Like upstream_request, but a 429 retries the same key within the window."""
+    """Like upstream_request, but a 429 retries the same key within the window.
+
+    `gone` is checked between attempts so a cancelled request stops holding the
+    thread (and the rate-limit window) instead of retrying for a client that
+    already left.
+    """
     deadline = time.time() + RETRY_429["seconds"]
     while True:
+        if gone is not None and gone():
+            raise ClientGone()
         try:
             return upstream_request(url, key, body, method)
         except urllib.error.HTTPError as error:
@@ -545,9 +801,10 @@ def upstream_request_with_retry(
                 detail = error.read()
             except OSError:
                 detail = b""
+            wait = min(retry_delay(error.headers, RETRY_429["interval"]), remaining)
             error.close()
-            LOG.info("key=%s rejected: %s %s", name, error.code, detail[:200])
-            time.sleep(min(RETRY_429["interval"], remaining))
+            LOG.info("key=%s rejected: %s %s (retry in %.0fs)", name, error.code, detail[:200], wait)
+            time.sleep(wait)
 
 
 def read_ratelimit_headers(response) -> dict:
@@ -819,6 +1076,34 @@ def upstream_error_message(code: int, detail: bytes, model: str | None = None) -
     return text[:500]
 
 
+def client_gone(connection) -> bool:
+    """True when the caller has already closed its side of the socket.
+
+    A cancelled request should not keep waiting on (and paying for) an upstream
+    slot. Checked before the upstream request and between retries; a client
+    that is merely waiting has nothing readable, so this costs one select().
+    """
+    try:
+        readable, _, _ = select.select([connection], [], [], 0)
+        if not readable:
+            return False
+        return connection.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
+def event_has_token(event_json: dict) -> bool:
+    """True when an SSE event carries generated text, in either API shape."""
+    for choice in event_json.get("choices") or []:
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta")
+        if isinstance(delta, dict) and (delta.get("content") or delta.get("reasoning_content")):
+            return True
+    delta = event_json.get("delta")
+    return isinstance(delta, str) and bool(delta)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -844,7 +1129,12 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in cors_headers(self.headers.get("Origin")).items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # The caller hung up before reading the answer. That is its choice,
+            # not a server fault, and it must not print a traceback.
+            self.close_connection = True
 
     def _authorized(self) -> bool:
         expected = os.environ.get("GATEWAY_KEY", "")
@@ -866,6 +1156,26 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _proxy_body(self, body: bytes, stream: bool) -> None:
+        """Wait for an upstream slot, then proxy the request.
+
+        Slots bound how many requests talk to the upstream at once. Beyond the
+        bound, requests wait here (where the wait is visible in the feed)
+        instead of piling onto the account's own queue, which is what turns
+        concurrency into minute-long first-token delays.
+        """
+        slots = UPSTREAM_SLOTS
+        if slots is not None:
+            while not slots.acquire(timeout=0.5):
+                if client_gone(self.connection):
+                    request_close(self._feed, status="putus", error="klien berhenti")
+                    return
+        try:
+            return self._proxy_upstream(body, stream)
+        finally:
+            if slots is not None:
+                slots.release()
+
+    def _proxy_upstream(self, body: bytes, stream: bool) -> None:
         """Try accounts in pool order; stream the winning response downstream."""
         last_error = None
         feed = self._feed
@@ -873,13 +1183,23 @@ class Handler(BaseHTTPRequestHandler):
         # id is already unique per request, so it doubles as the traceable handle.
         request_id = f"gw-{feed['id']}" if feed and feed.get("id") else f"gw-{uuid.uuid4().hex[:12]}"
         url = MISTRAL_RESPONSES_URL if self.path in RESPONSES_ROUTES else MISTRAL_CHAT_URL
-        for account in POOL.accounts_for():
+
+        def gone() -> bool:
+            return client_gone(self.connection)
+
+        for account in POOL.serving_for_request():
+            if gone():
+                request_close(self._feed, status="putus", error="klien berhenti")
+                return
             if feed is not None:
                 feed["attempts"] = feed.get("attempts", 0) + 1
             try:
                 upstream = upstream_request_with_retry(
-                    url, account.key, account.name, body
+                    url, account.key, account.name, body, gone=gone
                 )
+            except ClientGone:
+                request_close(self._feed, status="putus", error="klien berhenti")
+                return
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read()
@@ -891,7 +1211,7 @@ class Handler(BaseHTTPRequestHandler):
                 if error.code in (400, 422):
                     snapped_body = snap_reasoning_effort(body, detail)
                     if snapped_body:
-                        return self._proxy_body(snapped_body, stream)
+                        return self._proxy_upstream(snapped_body, stream)
                     break
                 if error.code in COOLDOWNS:
                     POOL.mark_down(account, f"HTTP {error.code}", COOLDOWNS[error.code])
@@ -912,6 +1232,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 finally:
                     upstream.close()
+                body = None
                 completion = parse_event(b"data: " + payload) or {}
                 usage = completion.get("usage") or {}
                 record_usage(completion.get("model") or self._request_model, account.name, usage)
@@ -923,7 +1244,10 @@ class Handler(BaseHTTPRequestHandler):
                 for name, value in cors_headers(self.headers.get("Origin")).items():
                     self.send_header(name, value)
                 self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
                 LOG.info("served by key=%s", account.name)
                 request_close(
                     self._feed,
@@ -933,18 +1257,36 @@ class Handler(BaseHTTPRequestHandler):
                     prompt_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
                     completion_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
                     cached_tokens=int(((usage.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
+                    reasoning_tokens=int(((usage.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0),
                 )
                 return
 
             sent = 0
-            last_write = 0.0
             usage_emitted = False
+            saw_done = False
             # Declared before the try: the client-hangup branch below reads these, and
             # it can fire before the first upstream event ever arrives.
             pending = b""
             saw_tool_call = False
             stream_usage = None
             stream_model = None
+            started = feed["t"] if feed else time.monotonic()
+            first_event_t = None
+            first_token_t = None
+            last_token_t = None
+            gaps: list[float] = []
+            body = None  # the serialized request is no longer needed once the stream starts
+
+            def timings() -> dict:
+                gap_p50, gap_p95 = gap_percentiles(gaps)
+                return {
+                    "first_event_ms": elapsed_ms(first_event_t, started),
+                    "ttft_ms": elapsed_ms(first_token_t, started),
+                    "decode_ms": elapsed_ms(last_token_t, first_token_t),
+                    "gap_p50_ms": gap_p50,
+                    "gap_p95_ms": gap_p95,
+                }
+
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -966,14 +1308,18 @@ class Handler(BaseHTTPRequestHandler):
 
                 def emit(event: bytes) -> None:
                     """Write one SSE event as an HTTP chunk and make it visible now."""
-                    nonlocal sent, last_write, usage_emitted
+                    nonlocal sent, usage_emitted, saw_done
                     event = finalize_usage_chunk(event)
                     self.wfile.write(sse_chunk(event))
                     self.wfile.flush()
                     sent += len(event)
-                    last_write = time.monotonic()
+                    if feed is not None:
+                        feed["last"] = time.monotonic()
                     if b'"usage"' in event:
                         usage_emitted = True
+                    payload = event.partition(b"\n\n")[0][6:].strip() if event.startswith(b"data: ") else b""
+                    if payload == b"[DONE]":
+                        saw_done = True
 
                 pending = b""
                 saw_tool_call = False
@@ -983,6 +1329,8 @@ class Handler(BaseHTTPRequestHandler):
                     chunk = upstream.read1(8192)  # read() would hold events until 8 KB arrive
                     if not chunk:
                         break
+                    if first_event_t is None:
+                        first_event_t = time.monotonic()
                     pending += chunk
                     # SSE events end with a blank line; only complete lines
                     # are rewritten so a split JSON payload is never mangled.
@@ -991,6 +1339,13 @@ class Handler(BaseHTTPRequestHandler):
                         event, saw_tool_call = normalize_stream_event(raw_event + b"\n\n", saw_tool_call)
                         emit(event)
                         event_json = parse_event(event) or {}
+                        if event_has_token(event_json):
+                            now = time.monotonic()
+                            if first_token_t is None:
+                                first_token_t = now
+                            elif last_token_t is not None and len(gaps) < 20000:
+                                gaps.append(now - last_token_t)
+                            last_token_t = now
                         event_json = event_json.get("response") or event_json
                         stream_model = event_json.get("model") or stream_model
                         stream_usage = event_json.get("usage") or stream_usage
@@ -1001,6 +1356,13 @@ class Handler(BaseHTTPRequestHandler):
                     tail_event, saw_tool_call = normalize_stream_event(pending, saw_tool_call)
                     emit(tail_event)
                     event_json = parse_event(tail_event) or {}
+                    if event_has_token(event_json):
+                        now = time.monotonic()
+                        if first_token_t is None:
+                            first_token_t = now
+                        elif last_token_t is not None and len(gaps) < 20000:
+                            gaps.append(now - last_token_t)
+                        last_token_t = now
                     event_json = event_json.get("response") or event_json
                     stream_model = event_json.get("model") or stream_model
                     stream_usage = event_json.get("usage") or stream_usage
@@ -1008,38 +1370,66 @@ class Handler(BaseHTTPRequestHandler):
                 # A client that dropped its socket leaves a half-finished turn on
                 # the record unless it is closed here. This used to show up as a row
                 # labelled jalan forever, or as a silent hole in the feed.
-                if not usage_emitted:
-                    LOG.info("stream ended without usage: key=%s", account.name)
+                # A stream that ends without usage and without [DONE] was cut: the
+                # upstream closed cleanly at an event boundary, so nothing raised,
+                # but the reply is incomplete and the record must say so.
+                cut = not usage_emitted and not saw_done
+                if cut:
+                    LOG.info("stream ended without usage or [DONE]: key=%s", account.name)
                 self.wfile.write(b"0\r\n\r\n")  # terminate the chunked body
                 self.wfile.flush()
                 LOG.info("stream complete: key=%s forwarded=%dB tool_calls=%s", account.name, sent, saw_tool_call)
+                usage = stream_usage or {}
+                details = usage.get("completion_tokens_details") or {}
                 if stream_usage:
                     record_usage(stream_model or self._request_model, account.name, stream_usage)
                 request_close(
                     self._feed,
                     key=account.name,
-                    status="ok",
+                    status="putus" if cut else "ok",
+                    error="stream terpotong" if cut else None,
                     bytes=sent,
                     tool_calls=saw_tool_call,
-                    prompt_tokens=int((stream_usage or {}).get("prompt_tokens") or 0),
-                    completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
-                    cached_tokens=int((((stream_usage or {}).get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
+                    prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(usage.get("completion_tokens") or 0),
+                    cached_tokens=int(((usage.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
+                    reasoning_tokens=int((details.get("reasoning_tokens") if isinstance(details, dict) else 0) or 0),
+                    **timings(),
                 )
             except (BrokenPipeError, ConnectionResetError) as error:
                 # The caller hung up. That is not an upstream fault, so it must not be
                 # reported as one: it is its own status, and the quota already spent
                 # on the tokens consumed so far is still recorded.
                 LOG.info("client hung up: key=%s forwarded=%dB", account.name, sent)
+                self.close_connection = True
                 if stream_usage:
                     record_usage(stream_model or self._request_model, account.name, stream_usage)
                 request_close(
                     self._feed, key=account.name, status="putus", bytes=sent, error="klien berhenti",
                     prompt_tokens=int((stream_usage or {}).get("prompt_tokens") or 0),
                     completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
+                    **timings(),
                 )
             except (OSError, http.client.HTTPException) as error:
                 LOG.warning("stream cut: key=%s forwarded=%dB error=%s", account.name, sent, error)
-                request_close(self._feed, key=account.name, status="putus", bytes=sent, error=str(error))
+                # Terminate the chunked body with an error event and the null
+                # chunk. Without it a client that is still reading waits forever
+                # for a stream the upstream already gave up on.
+                try:
+                    self.wfile.write(sse_chunk(
+                        b'data: {"error": {"message": "upstream stream interrupted", "type": "upstream_error"}}\n\n'))
+                    self.wfile.write(sse_chunk(b"data: [DONE]\n\n"))
+                    self.wfile.write(sse_chunk(b""))
+                    self.wfile.flush()
+                except OSError:
+                    pass
+                self.close_connection = True
+                request_close(
+                    self._feed, key=account.name, status="putus", bytes=sent, error=str(error),
+                    prompt_tokens=int((stream_usage or {}).get("prompt_tokens") or 0),
+                    completion_tokens=int((stream_usage or {}).get("completion_tokens") or 0),
+                    **timings(),
+                )
             finally:
                 upstream.close()
             return
@@ -1133,9 +1523,13 @@ class Handler(BaseHTTPRequestHandler):
 
             # A request whose client vanished mid-stream never reaches the close
             # path, so an entry can sit at "jalan" forever. Anything still open
-            # after the read timeout is dead, not running.
+            # after the idle timeout is dead, not running. last is refreshed on
+            # every forwarded event, so a slow but alive stream is not mistaken
+            # for a dropped one.
+            stale_after = float(setting("REQUEST_STALE_SECONDS", str(REQUEST_STALE_S)))
             for entry in entries:
-                if entry["status"] == "jalan" and now - entry["t"] > REQUEST_STALE_S:
+                last = entry.pop("last", entry["t"])
+                if entry["status"] == "jalan" and now - last > stale_after:
                     entry["status"] = "putus"
                     entry["error"] = entry["error"] or "klien berhenti"
 
@@ -1146,6 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
             flying = [e for e in entries if e["status"] == "jalan"]
             done = [e for e in entries if e["status"] != "jalan"]
             recent_ms = [e["ms"] for e in done if e["ms"] is not None]
+            ttfts = [e["ttft_ms"] for e in done if e.get("ttft_ms") is not None]
             last_min = [e for e in done if e["t"] >= (now - REQUEST_T0) - 60]
 
             # Split by pool, because the whole point of the gateway is that these
@@ -1172,6 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": sum(1 for e in done if e["status"] == "ok"),
                     "failed": sum(1 for e in done if e["status"] in ("gagal", "putus")),
                     "p50_ms": sorted(recent_ms)[len(recent_ms) // 2] if recent_ms else None,
+                    "p50_ttft_ms": sorted(ttfts)[len(ttfts) // 2] if ttfts else None,
                     "tokens_in": sum(e["prompt_tokens"] for e in done),
                     "tokens_out": sum(e["completion_tokens"] for e in done),
                     "by_pool": by_pool,
@@ -1197,13 +1593,16 @@ class Handler(BaseHTTPRequestHandler):
                 since = "0000-01-01"
             try:
                 with USAGE_DB_LOCK:
-                    with usage_db() as connection:
+                    connection = usage_db()
+                    try:
                         rows = connection.execute(
                             "SELECT day, model, account, requests, prompt_tokens,"
                             " cached_tokens, completion_tokens FROM usage"
                             " WHERE day >= ? ORDER BY day DESC, model, account",
                             (since,),
                         ).fetchall()
+                    finally:
+                        connection.close()
             except sqlite3.Error as error:
                 return self._reply(500, {"error": {"message": f"usage db: {error}"}})
             columns = ("day", "model", "account", "requests", "prompt_tokens", "cached_tokens", "completion_tokens")
@@ -1297,15 +1696,12 @@ class Handler(BaseHTTPRequestHandler):
         aliased_model = MODEL_ALIASES.get(str(chat_request.get("model")))
         if aliased_model:
             chat_request["model"] = aliased_model
-            body = json.dumps(chat_request).encode()
         # Mistral stores nothing: chat answers the field with 422, responses answers true with 400.
         if "store" in chat_request:
             del chat_request["store"]
-            body = json.dumps(chat_request).encode()
         # Attributes the request to the Vibe CLI surface, so Mistral bills it to
         # the plan's Vibe budget instead of the per-account API budget.
-        if apply_attribution(chat_request):
-            body = json.dumps(chat_request).encode()
+        apply_attribution(chat_request)
         stream = bool(chat_request.get("stream"))
         pool, attributed = pool_for(chat_request)
         # Registered here, not inside the proxy: a request that never reaches an
@@ -1326,6 +1722,8 @@ class Handler(BaseHTTPRequestHandler):
             # purpose rather than half-handled: an untrimmed request fails
             # loudly upstream, while a wrong trim would silently corrupt payloads.
             self._request_model = chat_request.get("model") or "unknown"
+            body = json.dumps(chat_request).encode()
+            del chat_request
             return self._proxy_body(body, stream)
         changed = False
         if stream and "stream_options" not in chat_request:
@@ -1350,13 +1748,18 @@ class Handler(BaseHTTPRequestHandler):
             # absent; thinking alone eats that, so long-composition turns end
             # mid-reasoning with no visible text. GLM can think past 32768
             # too, so it gets its full 128K output limit.
-            chat_request["max_tokens"] = 131072 if "glm" in str(chat_request.get("model")) else 32768
+            glm = "glm" in str(chat_request.get("model"))
+            chat_request["max_tokens"] = int(setting(
+                "DEFAULT_MAX_TOKENS_GLM" if glm else "DEFAULT_MAX_TOKENS",
+                "131072" if glm else "32768",
+            ))
             changed = True
         messages = chat_request.get("messages")
-        # Mistral 400s the whole request above 20 images, which silently breaks a
-        # long agent session that keeps attaching screenshots. Trim here so the
-        # turn still completes; the tooltip in the feed says how many were dropped.
-        if trim_images(messages, IMAGE_LIMIT):
+        # Mistral 400s the whole request above the model's image cap, which
+        # silently breaks a long agent session that keeps attaching screenshots.
+        # Trim here so the turn still completes; the tooltip in the feed says how
+        # many were dropped.
+        if trim_images(messages, image_limit_for(chat_request.get("model"))):
             changed = True
             if self._feed is not None:
                 self._feed["images_trimmed"] = count_images(messages)
@@ -1383,7 +1786,14 @@ class Handler(BaseHTTPRequestHandler):
             chat_request["reasoning_effort"] = "high"
             changed = True
         if changed:
+            # One serialization for every mutation above: the payload is many
+            # megabytes in a long session, and re-encoding it per field is pure
+            # latency on the hot path.
             body = json.dumps(chat_request).encode()
+        # Drop the parsed tree before streaming. body is the only copy that is
+        # still needed, and a long conversation held twice is megabytes of RSS
+        # per in-flight request.
+        del chat_request, messages
         self._proxy_body(body, stream)
 
 
@@ -1398,8 +1808,10 @@ def main() -> int:
     build_cooldowns()
     build_retries()
 
-    global POOL
+    global POOL, UPSTREAM_SLOTS
     POOL = KeyPool(load_accounts(vibe_env))
+    concurrency = int(os.environ.get("MAX_CONCURRENCY", "8"))
+    UPSTREAM_SLOTS = threading.BoundedSemaphore(concurrency) if concurrency > 0 else None
     for account in POOL.accounts:
         if account.name != "vibe":
             continue
@@ -1419,8 +1831,12 @@ def main() -> int:
     port = int(os.environ.get("PORT", "8788"))
     bind_address = os.environ.get("BIND", "127.0.0.1")
     server = ThreadingHTTPServer((bind_address, port), Handler)
+    server.request_queue_size = int(os.environ.get("LISTEN_BACKLOG", "64"))
     LOG.info("mistral gateway %s on %s:%d (keys: %s)", VERSION, bind_address, port,
              ", ".join(account.name for account in POOL.accounts))
+    LOG.info("upstream: idle timeout %ss, max concurrency %s, pool strategy %s",
+             os.environ.get("UPSTREAM_TIMEOUT", "120"), concurrency or "unlimited",
+             os.environ.get("POOL_STRATEGY", "sticky"))
 
     def shutdown(signum, frame):
         LOG.info("signal %s, shutting down", signum)
