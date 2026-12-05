@@ -1104,6 +1104,36 @@ def event_has_token(event_json: dict) -> bool:
     return isinstance(delta, str) and bool(delta)
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """A threading server with a bound on connections served at once.
+
+    ThreadingHTTPServer starts one thread per connection without limit, so a
+    burst of parallel sessions grew threads and held request bodies in memory
+    without end. Beyond the bound, connections wait in the listen backlog
+    instead, which is backpressure rather than an out-of-memory surprise.
+    """
+
+    daemon_threads = True
+
+    def __init__(self, address, handler, connection_limit: int) -> None:
+        super().__init__(address, handler)
+        self._connection_slots = (
+            threading.BoundedSemaphore(connection_limit) if connection_limit > 0 else None
+        )
+
+    def process_request(self, request, client_address):
+        if self._connection_slots is not None:
+            self._connection_slots.acquire()
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self._connection_slots is not None:
+                self._connection_slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1830,13 +1860,15 @@ def main() -> int:
 
     port = int(os.environ.get("PORT", "8788"))
     bind_address = os.environ.get("BIND", "127.0.0.1")
-    server = ThreadingHTTPServer((bind_address, port), Handler)
+    server = BoundedThreadingHTTPServer(
+        (bind_address, port), Handler, int(os.environ.get("MAX_CONNECTIONS", "64"))
+    )
     server.request_queue_size = int(os.environ.get("LISTEN_BACKLOG", "64"))
     LOG.info("mistral gateway %s on %s:%d (keys: %s)", VERSION, bind_address, port,
              ", ".join(account.name for account in POOL.accounts))
-    LOG.info("upstream: idle timeout %ss, max concurrency %s, pool strategy %s",
+    LOG.info("upstream: idle timeout %ss, max concurrency %s, pool strategy %s, max connections %s",
              os.environ.get("UPSTREAM_TIMEOUT", "120"), concurrency or "unlimited",
-             os.environ.get("POOL_STRATEGY", "sticky"))
+             os.environ.get("POOL_STRATEGY", "sticky"), os.environ.get("MAX_CONNECTIONS", "64"))
 
     def shutdown(signum, frame):
         LOG.info("signal %s, shutting down", signum)

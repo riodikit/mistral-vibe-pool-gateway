@@ -18,6 +18,7 @@ Changelog conventions:
 - The panel's JSON API now has contract tests (`tests/test_panel_api.py`), so a second client cannot silently drift from the server.
 - **See where a slow turn spends its time.** The request feed and the panel API now report time to first event, time to first token, decode time, the p50/p95 gap between tokens, and reasoning tokens. A 400k-context turn that feels slow now shows whether it waited on Mistral, prefilled, or decoded slowly.
 - **A visible queue instead of an invisible one.** Requests talking to Mistral at once are bounded (`MAX_CONCURRENCY`, default 8); the rest wait locally, where they show in the feed. More parallel turns no longer pile onto the account's own queue.
+- **A bounded connection count.** `MAX_CONNECTIONS` (default 64) caps how many client connections are served at once, so a burst of sessions cannot grow threads and hold request bodies in memory without end.
 - **`POOL_STRATEGY=round_robin`** spreads requests across serving keys. The default, `sticky`, keeps all traffic on one key so its prompt cache stays warm.
 - **Per-model image caps.** Trimming uses the cap that model actually enforces (20 for `deepseek-v4-1-flash`, 8 elsewhere), so a session is only rewritten when the request would really be rejected.
 

@@ -311,5 +311,62 @@ class GatewayEndToEndTests(GatewayTestCase):
         self.assertEqual(self.wait_closed()["status"], "ok")
 
 
+class SlowHandler(BaseHTTPRequestHandler):
+    """Holds its connection until released, so overlap is observable."""
+
+    protocol_version = "HTTP/1.1"
+    release = threading.Event()
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        with SlowHandler.lock:
+            SlowHandler.active += 1
+            SlowHandler.peak = max(SlowHandler.peak, SlowHandler.active)
+        SlowHandler.release.wait(5)
+        with SlowHandler.lock:
+            SlowHandler.active -= 1
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+class BoundedServerTests(GatewayTestCase):
+    def test_connection_limit_serializes_excess_connections(self):
+        SlowHandler.release.clear()
+        SlowHandler.active = SlowHandler.peak = 0
+        server = self.gw.BoundedThreadingHTTPServer(("127.0.0.1", 0), SlowHandler, 1)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        results = []
+
+        def fetch():
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+            connection.request("GET", "/")
+            results.append(connection.getresponse().read())
+            connection.close()
+
+        first = threading.Thread(target=fetch)
+        first.start()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and SlowHandler.active < 1:
+            time.sleep(0.01)
+        second = threading.Thread(target=fetch)
+        second.start()
+        time.sleep(0.3)  # the second connection must still be waiting
+        self.assertEqual(SlowHandler.peak, 1)
+        SlowHandler.release.set()
+        first.join(5)
+        second.join(5)
+        server.shutdown()
+        server.server_close()
+        self.assertEqual(results, [b"ok", b"ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

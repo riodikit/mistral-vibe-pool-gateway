@@ -227,6 +227,7 @@ Settings come from environment variables or from a `gateway.env` file next to `g
 | `COOLDOWN_429` / `COOLDOWN_DEAD` | `60` / `21600` | Seconds a key is skipped after rate limiting / after 401 or 402. |
 | `UPSTREAM_TIMEOUT` | `120` | Seconds one upstream read may block before the request is abandoned. It is an idle timeout: a long reply is fine, a stalled one is not. |
 | `MAX_CONCURRENCY` | `8` | Requests talking to Mistral at once; the rest wait locally, where the wait is visible. `0` removes the bound. |
+| `MAX_CONNECTIONS` | `64` | Client connections served at once; beyond it, callers wait in the listen backlog. `0` removes the bound. |
 | `POOL_STRATEGY` | `sticky` | `sticky` keeps all traffic on one key so its prompt cache stays warm; `round_robin` rotates across serving keys. |
 | `DEFAULT_MAX_TOKENS` / `DEFAULT_MAX_TOKENS_GLM` | `32768` / `131072` | Completion cap used when the client sends none, for GLM and the other models. |
 | `IMAGE_LIMIT` | per model | Overrides the image cap: 8 by default, 20 for `deepseek-v4-1-flash`. |
