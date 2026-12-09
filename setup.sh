@@ -21,11 +21,14 @@ usage: ./setup.sh [install [--key KEY] [--no-clients] | uninstall [--purge] | st
 EOF
 }
 
-case "${1:-install}" in
-  install)   shift || true; exec python3 "$POOLCTL" setup "$@" ;;
-  uninstall) shift; exec python3 "$POOLCTL" uninstall "$@" ;;
+cmd=${1:-install}
+if [ "$#" -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  install)   exec python3 "$POOLCTL" setup "$@" ;;
+  uninstall) exec python3 "$POOLCTL" uninstall "$@" ;;
   status)    exec python3 "$POOLCTL" status ;;
   -h|--help|help) usage ;;
-  -*)        exec python3 "$POOLCTL" setup "$@" ;;
+  -*)        exec python3 "$POOLCTL" setup "$cmd" "$@" ;;
   *)         usage; exit 2 ;;
 esac
