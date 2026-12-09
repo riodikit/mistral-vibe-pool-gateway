@@ -50,11 +50,16 @@ import urllib.error
 import urllib.request
 
 HOME = pathlib.Path.home()
-GATEWAY_DIR = HOME / "mistral-gateway"
+# The checkout this script lives in, unless GATEWAY_DIR says otherwise. A
+# hardcoded ~/mistral-gateway pointed the service and gateway.env at a directory
+# that need not exist on the machine (a clone elsewhere, a root container).
+GATEWAY_DIR = pathlib.Path(os.environ.get("GATEWAY_DIR") or pathlib.Path(__file__).resolve().parent)
 GATEWAY_ENV = GATEWAY_DIR / "gateway.env"
 SERVICE = "mistral-gateway"
 UNIT_DIR = HOME / ".config" / "systemd" / "user"
 UNIT_FILE = UNIT_DIR / f"{SERVICE}.service"
+SYSTEM_UNIT_DIR = pathlib.Path("/etc/systemd/system")
+SYSTEM_UNIT_FILE = SYSTEM_UNIT_DIR / f"{SERVICE}.service"
 KEYRING_SERVICE = "ai.mistral.vibe"
 KEYRING_USER = "MISTRAL_API_KEY"
 HERMES_ENV = HOME / ".hermes" / ".env"
@@ -152,8 +157,59 @@ def _run(cmd: list[str], *, capture: bool = True) -> subprocess.CompletedProcess
     return subprocess.run(cmd, text=True, capture_output=capture, timeout=120)
 
 
-def _systemctl(*args: str) -> subprocess.CompletedProcess:
-    return _run(["systemctl", "--user", *args])
+def _systemctl(*args: str, system: bool = False) -> subprocess.CompletedProcess:
+    return _run(["systemctl", *([] if system else ["--user"]), *args])
+
+
+def _systemd_available(system: bool = False) -> bool:
+    """True when systemctl can actually talk to a running manager."""
+    if not shutil.which("systemctl"):
+        return False
+    return _systemctl("show-environment", system=system).returncode == 0
+
+
+def _write_unit(system: bool) -> pathlib.Path:
+    """Write the unit for this checkout, replacing one that points elsewhere.
+
+    The unit carries absolute paths, so a unit left from another install (or
+    the example copied by hand) starts the wrong gateway, or none at all.
+    """
+    path = SYSTEM_UNIT_FILE if system else UNIT_FILE
+    env = _gateway_env()
+    bind = _bind(env)
+    port = env.get("PORT", "8788")
+    target = "multi-user.target" if system else "default.target"
+    content = (
+        "[Unit]\n"
+        f"Description=mistral-gateway (Mistral Vibe subscription -> OpenAI-compatible API on :{port})\n"
+        "After=network-online.target\n"
+        "Wants=network-online.target\n\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"WorkingDirectory={GATEWAY_DIR}\n"
+        f"ExecStart={sys.executable} {GATEWAY_DIR / 'gateway.py'}\n"
+        f'Environment="BIND={bind}"\n'
+        f'Environment="PORT={port}"\n'
+        "Restart=on-failure\n"
+        "RestartSec=10\n"
+        "StandardOutput=journal\n"
+        "StandardError=journal\n\n"
+        "[Install]\n"
+        f"WantedBy={target}\n"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text() == content:
+        return path
+    path.write_text(content)
+    return path
+
+
+def _print_manual_start() -> int:
+    """No service manager: say how to run it anyway, without pretending."""
+    print(f"   Start it directly from this checkout:", file=sys.stderr)
+    print(f"   cd {GATEWAY_DIR} && python3 gateway.py", file=sys.stderr)
+    print("   Or, as root on a machine with systemd: poolctl install --system", file=sys.stderr)
+    return 2
 
 
 # --------------------------------------------------------------------------- #
@@ -256,17 +312,33 @@ def cmd_install(args: argparse.Namespace) -> int:
         _write_env_value(GATEWAY_ENV, "GATEWAY_KEY", generated)
         print(f"Generated GATEWAY_KEY ({_mask(generated)}) for remote-safe auth")
 
-    _systemctl("daemon-reload")
-    _systemctl("reset-failed", SERVICE)
-    print(f"Restarting {SERVICE} …")
-    _systemctl("restart", SERVICE)
+    system = bool(getattr(args, "system", False))
+    if system and not _systemd_available(system=True):
+        print("!! systemd is not available on this machine.", file=sys.stderr)
+        return _print_manual_start()
+    if not system and not _systemd_available():
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and _systemd_available(system=True):
+            print("No systemd --user session; installing as a system service (root).")
+            system = True
+        else:
+            print("!! systemd --user is not available on this machine.", file=sys.stderr)
+            return _print_manual_start()
+
+    unit = _write_unit(system)
+    print(f"Unit: {unit}")
+    _systemctl("daemon-reload", system=system)
+    _systemctl("reset-failed", SERVICE, system=system)
+    print(f"Starting {SERVICE} …")
+    _systemctl("enable", SERVICE, system=system)
+    _systemctl("restart", SERVICE, system=system)
     for _ in range(15):
         if _health():
             print("Gateway is up:", _gateway_host())
             break
         time.sleep(1)
     else:
-        print(f"!! Gateway did not answer /pool/status; check `journalctl --user -u {SERVICE} -n 30`",
+        hint = "journalctl -u" if system else "journalctl --user -u"
+        print(f"!! Gateway did not answer /pool/status; check `{hint} {SERVICE} -n 30`",
               file=sys.stderr)
         return 2
     print()
@@ -294,12 +366,17 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     --purge also removes the key file and the local databases.
     """
     print(f"Stopping and disabling {SERVICE} …")
-    _systemctl("disable", "--now", SERVICE)
+    system = bool(getattr(args, "system", False))
+    if not system and SYSTEM_UNIT_FILE.exists() and not UNIT_FILE.exists():
+        system = True
+        print("Found a system service; removing that one.")
+    unit = SYSTEM_UNIT_FILE if system else UNIT_FILE
+    _systemctl("disable", "--now", SERVICE, system=system)
     removed: list[str] = []
-    if UNIT_FILE.exists():
-        UNIT_FILE.unlink()
-        removed.append(str(UNIT_FILE))
-    _systemctl("daemon-reload")
+    if unit.exists():
+        unit.unlink()
+        removed.append(str(unit))
+    _systemctl("daemon-reload", system=system)
     if args.purge:
         for path in (GATEWAY_ENV, GATEWAY_DIR / "usage.db",
                      GATEWAY_DIR / "usage.db-wal", GATEWAY_DIR / "usage.db-shm",
@@ -538,17 +615,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_install = sub.add_parser("install", help="fetch the Vibe key and start the gateway")
     p_install.add_argument("--key", help="Vibe key to write into gateway.env (else keyring/env)")
     p_install.add_argument("--force", action="store_true", help="rewrite an existing key")
+    p_install.add_argument("--system", action="store_true",
+                           help="install as a system service (/etc/systemd/system, root)")
     p_install.set_defaults(func=cmd_install)
 
     p_setup = sub.add_parser("setup", help="install, then point every client at the gateway")
     p_setup.add_argument("--key", help="Vibe key to write into gateway.env (else keyring/env)")
     p_setup.add_argument("--force", action="store_true", help="rewrite an existing key")
     p_setup.add_argument("--no-clients", action="store_true", help="install only, do not touch client configs")
+    p_setup.add_argument("--system", action="store_true",
+                         help="install as a system service (/etc/systemd/system, root)")
     p_setup.set_defaults(func=cmd_setup)
 
     p_uninstall = sub.add_parser("uninstall", help="stop and remove the gateway service")
     p_uninstall.add_argument("--purge", action="store_true",
                              help="also remove gateway.env, usage.db and pool_state.json")
+    p_uninstall.add_argument("--system", action="store_true",
+                             help="remove the system service instead of the user one")
     p_uninstall.set_defaults(func=cmd_uninstall)
 
     p_status = sub.add_parser("status", help="health, plan, budget, and endpoints")

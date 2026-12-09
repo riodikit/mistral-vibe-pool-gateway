@@ -52,6 +52,7 @@ Takeaways:
 
 ```sh
 ./setup.sh                 # key + gateway service + every client + status
+./setup.sh --system        # same, as a system service (root without a user session)
 mis2a                      # live monitor: requests, TTFT, budget, usage
 poolctl status             # gateway health, plan, remaining $150/$15
 poolctl uninstall          # stop and remove the service (--purge: key + data too)

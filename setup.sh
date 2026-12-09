@@ -16,7 +16,7 @@ POOLCTL="$DIR/poolctl.py"
 
 usage() {
   cat >&2 <<'EOF'
-usage: ./setup.sh [install [--key KEY] [--no-clients] | uninstall [--purge] | status]
+usage: ./setup.sh [install [--key KEY] [--no-clients] [--system] | uninstall [--purge] [--system] | status]
   (no command)  install, wire every client, print status
 EOF
 }

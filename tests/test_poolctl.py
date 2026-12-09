@@ -28,6 +28,8 @@ class PoolctlTestCase(unittest.TestCase):
             mock.patch.object(poolctl, "UNIT_DIR", self.tmp / ".config" / "systemd" / "user"),
             mock.patch.object(poolctl, "UNIT_FILE",
                               self.tmp / ".config" / "systemd" / "user" / "mistral-gateway.service"),
+            mock.patch.object(poolctl, "SYSTEM_UNIT_FILE",
+                              self.tmp / "etc" / "systemd" / "system" / "mistral-gateway.service"),
             mock.patch.object(poolctl, "HERMES_ENV", self.tmp / ".hermes" / ".env"),
             mock.patch.object(poolctl, "OPENCODE_JSON",
                               self.tmp / ".config" / "opencode" / "opencode.json"),
@@ -261,7 +263,7 @@ class TestUninstall(PoolctlTestCase):
         poolctl._write_env_value(poolctl.GATEWAY_ENV, "VIBE_KEY", "mstrl_" + "x" * 39)
         (poolctl.GATEWAY_DIR / "usage.db").write_text("")
         with mock.patch.object(poolctl, "_systemctl") as systemctl:
-            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False)), 0)
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False, system=False)), 0)
         self.assertFalse(unit.exists())
         self.assertTrue(poolctl.GATEWAY_ENV.exists())
         self.assertTrue((poolctl.GATEWAY_DIR / "usage.db").exists())
@@ -275,14 +277,65 @@ class TestUninstall(PoolctlTestCase):
         (poolctl.GATEWAY_DIR / "usage.db").write_text("")
         (poolctl.GATEWAY_DIR / "pool_state.json").write_text("{}")
         with mock.patch.object(poolctl, "_systemctl"):
-            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=True)), 0)
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=True, system=False)), 0)
         self.assertFalse(poolctl.GATEWAY_ENV.exists())
         self.assertFalse((poolctl.GATEWAY_DIR / "usage.db").exists())
         self.assertFalse((poolctl.GATEWAY_DIR / "pool_state.json").exists())
 
     def test_missing_unit_is_not_an_error(self):
         with mock.patch.object(poolctl, "_systemctl"):
-            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False)), 0)
+            self.assertEqual(poolctl.cmd_uninstall(mock.Mock(purge=False, system=False)), 0)
+
+
+class TestServiceUnit(PoolctlTestCase):
+    def test_unit_points_at_this_checkout(self):
+        poolctl._write_unit(False)
+        text = poolctl.UNIT_FILE.read_text()
+        self.assertIn(f"WorkingDirectory={poolctl.GATEWAY_DIR}", text)
+        self.assertIn(str(poolctl.GATEWAY_DIR / "gateway.py"), text)
+        self.assertIn("WantedBy=default.target", text)
+
+    def test_unit_rewritten_when_it_points_elsewhere(self):
+        poolctl.UNIT_FILE.parent.mkdir(parents=True)
+        poolctl.UNIT_FILE.write_text("[Service]\nWorkingDirectory=/root/mistral-gateway\n")
+        poolctl._write_unit(False)
+        self.assertNotIn("/root/mistral-gateway", poolctl.UNIT_FILE.read_text())
+
+    def test_unit_is_idempotent(self):
+        poolctl._write_unit(False)
+        first = poolctl.UNIT_FILE.stat().st_mtime_ns
+        poolctl._write_unit(False)
+        self.assertEqual(poolctl.UNIT_FILE.stat().st_mtime_ns, first)
+
+    def test_system_unit_uses_multi_user_target(self):
+        poolctl._write_unit(True)
+        self.assertIn("WantedBy=multi-user.target", poolctl.SYSTEM_UNIT_FILE.read_text())
+
+    def test_manual_start_hint_names_the_checkout(self):
+        with mock.patch("builtins.print"), mock.patch("sys.stderr"):
+            self.assertEqual(poolctl._print_manual_start(), 2)
+
+    def test_install_without_systemd_explains_instead_of_failing_silently(self):
+        with mock.patch.object(poolctl, "_systemd_available", return_value=False), \
+             mock.patch.object(poolctl.os, "geteuid", return_value=1000), \
+             mock.patch.object(poolctl, "resolve_vibe_key", return_value="mstrl_" + "x" * 39), \
+             mock.patch("builtins.print"), mock.patch("sys.stderr"), \
+             mock.patch.object(poolctl, "_systemctl") as systemctl:
+            self.assertEqual(poolctl.cmd_install(mock.Mock(key=None, force=True, system=False)), 2)
+        systemctl.assert_not_called()
+
+    def test_install_writes_the_unit_and_starts_the_service(self):
+        with mock.patch.object(poolctl, "_systemd_available", return_value=True), \
+             mock.patch.object(poolctl, "resolve_vibe_key", return_value="mstrl_" + "x" * 39), \
+             mock.patch.object(poolctl, "_systemctl") as systemctl, \
+             mock.patch.object(poolctl, "_health", return_value=True), \
+             mock.patch.object(poolctl, "cmd_status", return_value=0), \
+             mock.patch("builtins.print"):
+            self.assertEqual(poolctl.cmd_install(mock.Mock(key=None, force=True, system=False)), 0)
+        self.assertTrue(poolctl.UNIT_FILE.exists())
+        calls = [call.args for call in systemctl.call_args_list]
+        self.assertIn(("enable", poolctl.SERVICE), calls)
+        self.assertIn(("restart", poolctl.SERVICE), calls)
 
 
 class TestStatus(PoolctlTestCase):

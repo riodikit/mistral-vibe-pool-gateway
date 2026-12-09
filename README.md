@@ -217,10 +217,13 @@ Remove it again with `./setup.sh uninstall` (keeps your key and history) or `./s
   ```sh
   ./setup.sh                    # install + wire clients + status
   ./setup.sh --no-clients       # install only
+  ./setup.sh --system           # as a system service (root, no user session)
   ./setup.sh status             # health, plan, budget
   ./setup.sh uninstall          # stop and remove the service (keeps key and history)
   ./setup.sh uninstall --purge  # also remove gateway.env, usage.db and pool_state.json
   ```
+
+  It installs the service for the checkout it lives in and writes the unit itself, so a clone anywhere works. Without any systemd it says how to run the gateway directly instead of failing silently.
 
 - **`mis2a`** - a terminal monitor for the gateway: a live screen, plus `once`, `usage`, `watch` and `json`. It shows the request feed (TTFT, decode time, token gaps), both budgets, the plan and per-day token usage, and only reads the gateway's endpoints.
 
