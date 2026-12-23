@@ -159,10 +159,16 @@ class PureHelperTests(GatewayTestCase):
         self.assertEqual(self.gw.elapsed_ms(1.25, 1.0), 250)
 
     def test_image_cap_follows_the_model(self):
-        self.assertEqual(self.gw.image_limit_for("deepseek-v4-1-flash-1017"), 20)
+        self.assertEqual(self.gw.image_limit_for("deepseek-v4-1-flash-1017"), 100)
         self.assertEqual(self.gw.image_limit_for("mistral-small-latest"), 8)
+        self.assertEqual(self.gw.image_limit_for("mistral-5-flash"), 100)
+        self.assertEqual(self.gw.image_limit_for("mistral-5-0-flash"), 100)
+        self.assertEqual(self.gw.image_limit_for("mistral-5-nano"), 100)
+        self.assertEqual(self.gw.image_limit_for("mistral-large-4"), 100)
+        self.assertEqual(self.gw.image_limit_for("mistral-large-latest"), 8)
         os.environ["IMAGE_LIMIT"] = "12"
         self.assertEqual(self.gw.image_limit_for("deepseek-v4-1-flash-1017"), 12)
+        self.assertEqual(self.gw.image_limit_for("mistral-5-flash"), 12)
 
     def test_retry_delay_honours_retry_after(self):
         class Headers(dict):

@@ -371,11 +371,28 @@ def trim_images(messages, limit: int = IMAGE_LIMIT) -> bool:
     return True
 
 
-# Measured per-model image caps: 8 for most models, 20 for deepseek-v4-1-flash.
+# Measured per-model image caps, each read off Mistral's own 400 message
+# ("Total number of images exceeds the maximum allowed of N") and cross-checked
+# against the max_images field /v1/models returns:
+#
+#   mistral-5-flash / mistral-5-nano / mistral-large-4     100
+#   deepseek-v4-1-flash-1017                               100  (was 20, raised upstream)
+#   ministral-8b                                           85
+#   mistral-medium / small / ministral-14b/3b / codestral    8
+#   mistral-large-2512                                       8
+#   glm-5-latest / zai-glm-5-3                             vision off (3051 at n=1)
+#
 # Trimming rewrites history and so breaks the provider's prefix cache from the
 # first trimmed image on; using the model's real cap trims only when the request
-# would actually be rejected.
-IMAGE_LIMITS = {"deepseek": 20}
+# would actually be rejected. Order matters: the first matching marker wins, and
+# markers are substring matches, so the specific ones come first. Prefer
+# max_images from /v1/models when it is available; this table is the fallback.
+IMAGE_LIMITS = {
+    "mistral-5": 100,
+    "mistral-large-4": 100,
+    "deepseek": 100,
+    "ministral-8b": 85,
+}
 
 
 def image_limit_for(model: str | None) -> int:
@@ -1734,7 +1751,15 @@ class Handler(BaseHTTPRequestHandler):
             del chat_request["store"]
         # Attributes the request to the Vibe CLI surface, so Mistral bills it to
         # the plan's Vibe budget instead of the per-account API budget.
-        apply_attribution(chat_request)
+        #
+        # The return value must be folded into `changed`: the payload is only
+        # re-serialized when something mutated it, so discarding this result sent
+        # a minimal request upstream with no metadata at all, which bills the API
+        # pool. A streaming request masked the bug because it also gains
+        # stream_options below; a plain non-streaming call did not.
+        changed = False
+        if apply_attribution(chat_request):
+            changed = True
         stream = bool(chat_request.get("stream"))
         pool, attributed = pool_for(chat_request)
         # Registered here, not inside the proxy: a request that never reaches an
@@ -1758,7 +1783,6 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(chat_request).encode()
             del chat_request
             return self._proxy_body(body, stream)
-        changed = False
         if stream and "stream_options" not in chat_request:
             # Without include_usage the final usage chunk never arrives, and
             # clients that bill tokens show zero for every response.

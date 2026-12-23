@@ -219,6 +219,20 @@ class TestOpenCodePatch(PoolctlTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(json.loads(rows[0][0])["key"], "new")
 
+    def test_model_limits_follow_upstream_metadata(self):
+        self._install_gateway()
+        payload = {"data": [
+            {"id": "mistral-5-flash", "max_context_length": 1048576},
+            {"id": "mistral-medium-latest", "max_context_length": 262144},
+            {"id": "no-metadata-at-all"},
+        ]}
+        with mock.patch.object(poolctl, "_get_json", return_value=(200, payload)):
+            self.assertEqual(poolctl.connect_opencode("opencode"), 0)
+        models = json.loads(self.config.read_text())["providers"][poolctl.PROVIDER_ID]["models"]
+        self.assertEqual(models["mistral-5-flash"]["limit"]["context"], 1048576)
+        self.assertEqual(models["mistral-medium-latest"]["limit"]["context"], 262144)
+        self.assertEqual(models["no-metadata-at-all"]["limit"]["context"], 262144)
+
     def test_no_gateway_key_fails_before_writing(self):
         before = self.config.read_text()
         self.assertEqual(poolctl.connect_opencode("opencode"), 1)

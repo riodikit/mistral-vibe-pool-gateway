@@ -4,6 +4,7 @@
 Run: python3 -m unittest discover -s tests -v   (from ~/mistral-gateway)
 """
 import pathlib
+import json
 import os
 import sys
 import unittest
@@ -49,6 +50,56 @@ class TestAttribution(unittest.TestCase):
             self.assertTrue(gateway.attribution_enabled())
         with mock.patch.dict(os.environ, {"VIBE_ATTRIBUTION": "off"}):
             self.assertFalse(gateway.attribution_enabled())
+
+
+class DispatchSerializationTests(unittest.TestCase):
+    """A request must reach upstream carrying the attribution metadata.
+
+    Regression: the attribution call was made but its return value discarded,
+    while the body is only re-serialized when a mutation happened. A minimal
+    non-streaming request therefore went out with no metadata at all and billed
+    the API pool. Streaming hid it, because stream_options also mutates.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gw = gateway
+
+    def _dispatched_body(self, request: dict) -> bytes:
+        handler = object.__new__(self.gw.Handler)
+        handler.path = "/v1/chat/completions"
+        handler.headers = {}
+        handler._feed = None
+        handler._request_model = None
+        captured = {}
+        handler._proxy_body = lambda body, stream: captured.update(
+            body=body, stream=stream)
+        # Pass the body the way the HTTP path does: already parsed and serialized.
+        # Every other field must be one the gateway leaves alone, otherwise that
+        # unrelated mutation sets `changed` and hides a lost attribution.
+        self.gw.Handler._dispatch_chat(
+            handler, dict(request), json.dumps(request).encode())
+        return captured["body"]
+
+    def test_non_streaming_request_keeps_metadata(self):
+        body = self._dispatched_body({
+            "model": "mistral-5-flash",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "hi"}],
+        })
+        payload = json.loads(body)
+        self.assertEqual(payload["metadata"]["call_source"], "vibe_code")
+
+    def test_streaming_request_keeps_metadata(self):
+        body = self._dispatched_body({
+            "model": "mistral-5-flash",
+            "max_tokens": 16,
+            "stream": True,
+            "messages": [{"role": "user", "content": "hi"}],
+        })
+        payload = json.loads(body)
+        self.assertEqual(payload["metadata"]["call_source"], "vibe_code")
+        self.assertTrue(payload["stream_options"]["include_usage"])
 
 
 if __name__ == "__main__":

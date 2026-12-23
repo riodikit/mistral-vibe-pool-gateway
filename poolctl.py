@@ -534,6 +534,28 @@ def _store_opencode_credential(integration_id: str, key: str) -> bool:
     return True
 
 
+def _opencode_model_entry(mid: str, meta: dict | None) -> dict:
+    """One opencode model entry, with limits taken from the gateway's own metadata.
+
+    The old code hardcoded 262144 for every model, which silently understated
+    any 1M-context model: OpenCode uses this number to decide when to compact,
+    so a mistral-5-flash session would have been compacted at a quarter of the
+    context it actually has. /v1/models proxies Mistral's live metadata, so read
+    max_context_length from there and fall back only when it is missing.
+    """
+    context = 262144
+    if isinstance(meta, dict):
+        try:
+            context = int(meta.get("max_context_length") or context)
+        except (TypeError, ValueError):
+            pass
+    return {
+        "modelID": mid,
+        "name": f"{mid} (pool)",
+        "limit": {"context": context, "output": 65536},
+    }
+
+
 def connect_opencode(_: str) -> int:
     env = _gateway_env()
     base = _base_url(env)
@@ -546,8 +568,13 @@ def connect_opencode(_: str) -> int:
     config = json.loads(raw)
     status, models = _get_json("/v1/models")
     ids: list[str] = []
+    metadata: dict[str, dict] = {}
     if status == 200 and isinstance(models, dict):
-        ids = [m.get("id") for m in models.get("data", []) if m.get("id")]
+        for model in models.get("data", []):
+            mid = model.get("id")
+            if mid:
+                ids.append(mid)
+                metadata[mid] = model
     if not ids:
         ids = [DEFAULT_MODEL, FALLBACK_MODEL]
 
@@ -555,8 +582,7 @@ def connect_opencode(_: str) -> int:
         "name": "Mistral Vibe Pool ($150 EDU)",
         "package": "aisdk:@ai-sdk/openai-compatible",
         "settings": {"baseURL": base},
-        "models": {mid: {"modelID": mid, "name": f"{mid} (pool)",
-                         "limit": {"context": 262144, "output": 65536}}
+        "models": {mid: _opencode_model_entry(mid, metadata.get(mid))
                    for mid in ids},
     }
 
